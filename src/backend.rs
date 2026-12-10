@@ -159,6 +159,7 @@ pub(crate) trait Backend {
     fn watchpoints(&mut self,addresses:Vec<u32>)->Result<(),String>;
     fn registers(&self)->String;
     fn memory(&mut self,address:u32,words:usize)->String;
+    fn network(&mut self,request:crate::network::Request,data:&[u8])->Result<Value,String>;
 }
 
 impl<S: Soc> Backend for Machine<S> {
@@ -201,6 +202,23 @@ impl<S: Soc> Backend for Machine<S> {
     }
     fn registers(&self)->String{self.dump_regs()}
     fn memory(&mut self,address:u32,words:usize)->String{self.peek(address,words)}
+    fn network(&mut self,request:crate::network::Request,data:&[u8])->Result<Value,String>{
+        use crate::network::Request;
+        match request{
+            Request::WifiAp{ssid,channel,passphrase,epoch_s}=>{
+                if ssid.is_empty()||ssid.len()>32||!(1..=13).contains(&channel)||passphrase.as_ref().is_some_and(|p|!(8..=63).contains(&p.len())){return Err("invalid Wi-Fi AP configuration".into())}
+                let cfg=esp_soc::wifi::ApConfig{ssid,bssid:[2,0x50,0x4e,0,0,1],channel,psk:passphrase,epoch_s};
+                self.bus.attach_wifi(cfg,None)?;Ok(json!({"ok":true}))
+            },
+            Request::BleEnable{full_controller}=>{
+                if full_controller{self.bus.enable_ble_full(false)?;}else{let elf=esp_soc::elf::parse(data)?;self.bus.enable_ble(&elf)?;}
+                self.bus.ble_keep_log();Ok(json!({"enabled":self.bus.ble_enabled()}))
+            },
+            Request::BleCommand{command}=>{if command.len()>4096{return Err("BLE command exceeds limit".into())}self.bus.ble_command(&command)?;Ok(json!({"ok":true}))},
+            Request::BleStatus=>Ok(json!({"enabled":self.bus.ble_enabled(),"pending_commands":self.bus.ble_pending_commands()})),
+            Request::BleLogs=>{let mut lines=Vec::new();while lines.len()<1024{match self.bus.ble_log_take(){Some(line)=>lines.push(line),None=>break}}Ok(json!({"lines":lines}))}
+        }
+    }
     fn audio(&self) -> (&[i16],u32,u64) {
         let (samples,rate)=self.bus.audio();
         (samples,rate,self.bus.audio_frames())

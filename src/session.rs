@@ -23,16 +23,30 @@ pub struct Session {
     flash_written: bool,
     component_models: Vec<String>,
     peripheral_models: Vec<String>,
+    model_catalog:Value,
+    host:Option<std::rc::Rc<crate::host::Dispatcher>>,
 }
 impl Session {
     pub fn new(circuit: Circuit) -> Result<Self,String> {
         Self::new_with_registries(circuit,&ComponentRegistry::default(),&DeviceRegistry::default())
     }
+    pub fn new_with_host(circuit:Circuit,definitions:&[crate::host::Definition],dispatch:std::rc::Rc<crate::host::Dispatcher>)->Result<Self,String>{
+        let mut components=ComponentRegistry::default();let mut peripherals=DeviceRegistry::default();
+        crate::host::register(definitions,&mut components,&mut peripherals,dispatch.clone())?;
+        let mut session=Self::new_with_registries(circuit,&components,&peripherals)?;
+        if let Some(error)=dispatch.error(){return Err(error)}
+        session.host=Some(dispatch);Ok(session)
+    }
+    fn host_error(&self)->Option<String>{self.host.as_ref().and_then(|h|h.error())}
+    fn check_host(&mut self)->Result<(),String>{if let Some(error)=self.host_error(){self.set_state(SessionState::Faulted);Err(error)}else{Ok(())}}
     pub fn new_with_registries(circuit:Circuit,components:&ComponentRegistry,peripherals:&DeviceRegistry)->Result<Self,String>{
+        let mut components=components.clone();let mut peripherals=peripherals.clone();
+        crate::extension::register(&circuit.models,&mut components,&mut peripherals)?;
         let chip=Chip::parse(&circuit.board)?;
-        let board=circuit.instantiate_with(chip.clock_hz(),components,peripherals)?;
+        let model_catalog=crate::catalog::describe(&components,&peripherals);
+        let board=circuit.instantiate_with(chip.clock_hz(),&components,&peripherals)?;
         let machine=chip.create(board.clone())?;
-        Ok(Self {machine,chip,board,state:SessionState::Configuring,rom_loaded:false,flash_written:false,
+        Ok(Self {machine,chip,board,model_catalog,host:None,state:SessionState::Configuring,rom_loaded:false,flash_written:false,
             component_models:components.names().into_iter().map(str::to_owned).collect(),
             peripheral_models:peripherals.names().into_iter().map(str::to_owned).collect()})
     }
@@ -61,7 +75,7 @@ impl Session {
     pub fn boot(&mut self)->Result<(),String>{
         self.require_configuring()?;
         if !self.rom_loaded || !self.flash_written {return Err("boot requires ROM and flash".into());}
-        self.machine.boot(); self.set_state(SessionState::Ready); Ok(())
+        self.machine.boot();self.check_host()?; self.set_state(SessionState::Ready); Ok(())
     }
     pub fn pause(&mut self)->Result<(),String>{
         if self.state!=SessionState::Ready {return Err("pause requires a ready session".into());}
@@ -80,7 +94,7 @@ impl Session {
         if self.state==SessionState::Configuring || self.state==SessionState::Faulted {return Err("reset requires a booted, non-faulted session".into());}
         let cause=self.machine.reset(self.state==SessionState::ResetRequested);
         self.machine.apply_adc(&self.board.borrow())?;
-        self.set_state(SessionState::Ready); Ok(cause)
+        self.check_host()?;self.set_state(SessionState::Ready); Ok(cause)
     }
     pub fn run(&mut self,budget:u64)->Result<RunState,String>{
         if self.state!=SessionState::Ready || budget==0 {return Err("session is not runnable or budget is zero".into());}
@@ -94,6 +108,7 @@ impl Session {
         };
         self.machine.synchronize(&mut self.board.borrow_mut());
         if self.board.borrow().unstable(){result=RunState::Stopped("digital net failed to settle".into());}
+        if let Some(error)=self.host_error(){result=RunState::Stopped(error);}
         match &result {
             RunState::BudgetReached=>{},
             RunState::Halted=>self.set_state(SessionState::Halted),
@@ -109,7 +124,8 @@ impl Session {
     pub fn configure(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
         if self.state==SessionState::Faulted {return Err("session is faulted".into());}
         self.machine.synchronize(&mut self.board.borrow_mut());
-        self.board.borrow_mut().configure(id,key,value)?;
+        let result=self.board.borrow_mut().configure(id,key,value);
+        self.check_host()?;result?;
         self.machine.apply_adc(&self.board.borrow())
     }
     pub fn snapshot(&self)->Value{
@@ -128,7 +144,12 @@ impl Session {
         caps["abi"]=json!(1);
         caps["debug"]=json!({"logic_trace":true,"breakpoints":true,"word_watchpoints":true,"registers":true,"memory_words":true,"uart_tx_capture":true,"trace_max_samples":65536});
         caps["signal_nets"]=json!(true);
+        caps["virtual_radio"]=json!({"wifi_ap":true,"ble_elf_hooks":true,"ble_full_controller":self.chip==Chip::Esp32C3});
         caps["supported_boards"]=json!(Chip::ALL.map(Chip::name));
+        caps["model_catalog"]=self.model_catalog.clone();
+        caps["model_catalog_version"]=json!(1);
+        caps["host_models"]=json!(true);
+        caps["portable_models"]=json!(["logic","i2c-registers"]);
         caps["component_models"]=json!(self.component_models);
         caps["peripheral_models"]=json!(self.peripheral_models);
         caps["event_capacity"]=json!(1024);
@@ -159,6 +180,12 @@ impl Session {
             Request::UartCapture{enabled}=>{self.board.borrow_mut().uart_capture(enabled);Ok(ok)},
             Request::UartRead{port}=>{if !self.chip.uart_ports().contains(&port){return Err("invalid UART controller".into())}Ok(self.board.borrow_mut().uart_read(port))}
         }
+    }
+    pub fn network(&mut self,request:crate::network::Request,data:&[u8])->Result<Value,String>{
+        if self.state==SessionState::Faulted{return Err("session is faulted".into())}
+        if matches!(&request,crate::network::Request::BleEnable{..})&&self.state!=SessionState::Configuring{return Err("enable BLE before boot".into())}
+        if data.len()>32*1024*1024{return Err("firmware ELF exceeds 32 MiB".into())}
+        self.machine.network(request,data)
     }
     pub fn take_uart(&mut self)->Vec<u8>{ self.machine.take_uart() }
     pub fn send_uart(&mut self,port:usize,data:&[u8])->Result<usize,String>{

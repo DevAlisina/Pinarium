@@ -62,3 +62,5 @@ UART0 is written to standard output and the component snapshot to standard error
 ## Android
 
 The [Android SDK guide](android.md) describes the AAR, Java API and native build requirements.
+
+The [model SDK](models.md) describes the versioned catalog, portable circuit definitions and synchronous host callbacks. The [virtual radio API](network.md) configures the guest's isolated Wi-Fi and BLE environment.

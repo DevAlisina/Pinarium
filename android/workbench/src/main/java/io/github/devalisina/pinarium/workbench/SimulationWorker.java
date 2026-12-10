@@ -113,7 +113,7 @@ final class SimulationWorker {
         },callback);
     }
     void setBudget(long value) { submit(() -> { if(value<1 || value>250000) throw new IllegalArgumentException("Budget must be 1–250000"); budget=value; }); }
-    void start(String circuit, Source rom, List<Image> images) {
+    void start(String circuit, Source rom, List<Image> images,String wifi,Source bleElf,boolean fullBle) {
         submit(() -> {
             closeSession();
             uart.setLength(0);
@@ -134,6 +134,9 @@ final class SimulationWorker {
                 ranges.add(new long[] { image.offset, end });
                 session.writeFlash(image.offset, data);
             }
+            if(wifi!=null)session.network(wifi);
+            if(bleElf!=null)session.network("{\"op\":\"ble-enable\"}",read(context,bleElf,32*1024*1024));
+            else if(fullBle)session.network("{\"op\":\"ble-enable\",\"full_controller\":true}");
             session.boot();
             mode = "running";
             lastReport = SystemClock.elapsedRealtime();
@@ -229,6 +232,7 @@ final class SimulationWorker {
         pcmOffset+=accepted*2;
         if(pcmOffset==pcmInput.length){pcmInput=null;pcmOffset=0;}
     }
+    void network(String request,Result<String> callback){query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.network(request);},callback);}
     void debug(String request,Result<String> callback){query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.debug(request);},callback);}
     void audio(Result<PinariumSession.AudioSnapshot> callback){
         query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.audioSnapshot();},callback);

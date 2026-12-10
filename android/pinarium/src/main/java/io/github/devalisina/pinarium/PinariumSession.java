@@ -34,10 +34,27 @@ public final class PinariumSession implements AutoCloseable {
         public byte[] pcm() { return pcm.clone(); }
     }
 
+    /** Synchronous JSON callback for host-defined virtual hardware. */
+    @FunctionalInterface
+    public interface ModelHandler { String handle(String requestJson); }
+    private static final ThreadLocal<Boolean> IN_CALLBACK = new ThreadLocal<>();
+    static final class HostCallback {
+        private final ModelHandler handler;
+        HostCallback(ModelHandler handler){this.handler=Objects.requireNonNull(handler,"handler");}
+        byte[] dispatch(byte[] request){
+            IN_CALLBACK.set(Boolean.TRUE);
+            try{return utf8(handler.handle(text(request)));}
+            finally{IN_CALLBACK.remove();}
+        }
+    }
+    private static void rejectCallback(){
+        if(Boolean.TRUE.equals(IN_CALLBACK.get()))throw new IllegalStateException("Session calls are not allowed from a model callback");
+    }
     private final Thread owner = Thread.currentThread();
     private long handle;
 
     private PinariumSession(String circuitJson) {
+        rejectCallback();
         handle = NativeBridge.create(utf8(circuitJson));
         if (handle == 0) throw new PinariumException("Native session creation failed");
     }
@@ -46,9 +63,17 @@ public final class PinariumSession implements AutoCloseable {
         return new PinariumSession(circuitJson);
     }
 
+    private PinariumSession(String circuitJson,String definitionsJson,ModelHandler handler){
+        rejectCallback();
+        handle=NativeBridge.createHost(utf8(circuitJson),utf8(definitionsJson),new HostCallback(handler));
+        if(handle==0)throw new PinariumException("Native host session creation failed");
+    }
+    public static PinariumSession create(String circuitJson,String definitionsJson,ModelHandler handler){return new PinariumSession(circuitJson,definitionsJson,handler);}
+
     public static int abiVersion() { return NativeBridge.abiVersion(); }
 
     private void checkThread() {
+        rejectCallback();
         if (Thread.currentThread() != owner) {
             throw new IllegalStateException("Session must be used on its creating thread");
         }
@@ -110,6 +135,10 @@ public final class PinariumSession implements AutoCloseable {
 
     /** Execute a debugger request and return its JSON result. */
     public String debug(String requestJson) { return text(NativeBridge.debug(requireOpen(), utf8(requestJson))); }
+
+    /** Configure an isolated virtual radio or exchange BLE peer commands. */
+    public String network(String requestJson, byte[] firmwareElf) { return text(NativeBridge.network(requireOpen(),utf8(requestJson),Objects.requireNonNull(firmwareElf,"firmwareElf"))); }
+    public String network(String requestJson) { return network(requestJson,new byte[0]); }
 
     public String snapshot() { return text(NativeBridge.snapshot(requireOpen())); }
     public String capabilities() { return text(NativeBridge.capabilities(requireOpen())); }

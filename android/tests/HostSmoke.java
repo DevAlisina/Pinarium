@@ -52,6 +52,17 @@ public final class HostSmoke {
                 require(s.clock().frequencyHz == hz, "Reference clock " + board);
             }
         }
+        String hostCircuit="{\"board\":\"esp32-s3\",\"components\":[{\"id\":\"b\",\"model\":{\"type\":\"button\"}},{\"id\":\"gate\",\"model\":{\"type\":\"host-inverter\"}},{\"id\":\"led\",\"model\":{\"type\":\"led\"}}],\"connections\":[[\"b.OUT\",\"gate.I0\"],[\"gate.O0\",\"led.IN\"]]}";
+        String definitions="[{\"name\":\"host-inverter\",\"inputs\":1,\"outputs\":1}]";
+        try(PinariumSession s=PinariumSession.create(hostCircuit,definitions,request->{
+            if(request.contains("\"event\":\"signal\""))return "{\"state\":{},\"drives\":[{\"pin\":\"O0\",\"drive\":\""+(request.contains("\"level\":\"high\"")?"low":"high")+"\"}]}";
+            return "{\"state\":{}}";
+        })){
+            require(s.snapshot().contains("\"on\":true"),"Host callback initial signal");
+            s.setParameter("b","pressed","true");
+            require(s.snapshot().contains("\"on\":false"),"Host callback transition");
+            require(s.capabilities().contains("host-inverter"),"Host model descriptor");
+        }
         System.out.println("Pinarium JNI smoke test passed");
     }
 }

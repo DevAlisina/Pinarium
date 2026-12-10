@@ -73,3 +73,18 @@ OLED snapshots contain width, height, on, invert, version and a row-major RGB565
 ```
 
 Set the runtime parameter `temperature_c` to a JSON number through `pn_set_parameter`. Firmware using the TMP102 register protocol then reads the model's temperature. The complete [mixed circuit](../examples/component-catalog.json) demonstrates several transport types in one session.
+
+## Additional hardware
+
+| Model | Interface | Configuration / runtime parameter | Protocol |
+| --- | --- | --- | --- |
+| dht11 | DATA, digital net | temperature_c, humidity_percent | Timed DHT11 response, integer readings and checksum |
+| dht22 | DATA, digital net | temperature_c, humidity_percent | Timed DHT22 response, signed tenths and checksum |
+| ds18b20 | DQ, 1-Wire | temperature_c | Reset/presence, ROM commands, conversion and scratchpad CRC |
+| mpu6050 | I²C 0x68/0x69 | acceleration_g, gyro_dps, temperature_c | Sensor registers, full-scale ranges and power control |
+| st7789, ili9341 | SPI and dc_pin | dc_pin at construction | DCS commands, address window and RGB565 display RAM |
+| spi-nor | SPI with MISO | capacity_bytes (power of two, 64 KiB–16 MiB) | JEDEC ID, read, write-enable, page program, sector/block/chip erase |
+| sd-spi | SPI with MISO | blocks (8192–131072, multiple of 1024) | SDHC initialization, CSD/CID, single-block read/write, CRC |
+| voltage-source | ADC | volts (0–3.3) | Analog voltage input to the backend ADC conversion model |
+
+DHT and 1-Wire require a pulled-up net with the MCU terminal configured as open-drain. DS18B20 models an externally powered single device with a fixed ROM ID; conversion time follows the selected resolution. Storage is session-local; use software-controlled chip select for command streams spanning SPI transfers. NOR program and erase complete immediately. SD SPI supports single-block commands and starts with zero-filled sectors. TFT uses the backend DCS pixel model and a dedicated software-driven D/C GPIO. The ADC voltage model represents a source at a pad rather than a general electrical circuit solver.

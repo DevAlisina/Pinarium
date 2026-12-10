@@ -1,0 +1,10 @@
+{
+  "board":"esp32-s3",
+  "models":[
+    {"kind":"logic","name":"inverter","inputs":1,"outputs":1,"table":[["high"],["low"]]},
+    {"kind":"i2c-registers","name":"example-sensor","addresses":[72],"registers":{"0":42,"1":0},"writable":[1]}
+  ],
+  "components":[{"id":"button","model":{"type":"button"}},{"id":"gate","model":{"type":"inverter"}},{"id":"lamp","model":{"type":"led"}}],
+  "connections":[["button.OUT","gate.I0"],["gate.O0","lamp.IN"]],
+  "peripherals":[{"id":"sensor","connection":{"type":"i2c","bus":0,"address":72,"sda":8,"scl":9},"model":{"type":"example-sensor"}}]
+}

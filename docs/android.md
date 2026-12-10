@@ -4,15 +4,15 @@ Pinarium Android provides a Java API backed by the native Pinarium C ABI. The AA
 
 ## Installation
 
-Download `pinarium-android-0.4.0.aar` from the [GitHub release](https://github.com/DevAlisina/Pinarium/releases), place it in the application's `libs/` directory and add:
+Download `pinarium-android-0.5.0.aar` from the [GitHub release](https://github.com/DevAlisina/Pinarium/releases), place it in the application's `libs/` directory and add:
 
 ```kotlin
 dependencies {
-    implementation(files("libs/pinarium-android-0.4.0.aar"))
+    implementation(files("libs/pinarium-android-0.5.0.aar"))
 }
 ```
 
-A Maven-layout distribution is available as a ZIP in the same release. Extract it to a directory, add that directory as a Maven repository in Gradle settings, then declare `implementation("io.github.devalisina:pinarium-android:0.4.0")`.
+A Maven-layout distribution is available as a ZIP in the same release. Extract it to a directory, add that directory as a Maven repository in Gradle settings, then declare `implementation("io.github.devalisina:pinarium-android:0.5.0")`.
 
 ## Usage
 
@@ -61,3 +61,7 @@ cd android
 ```
 
 Gradle packages the existing Cargo build and compiles the C JNI bridge. Both shared libraries are checked for 16 KiB ELF segment alignment. The [Workbench](workbench.md) is a standalone Android client of the SDK.
+
+## Host-defined models
+
+Use PinariumSession.create(circuitJson, definitionsJson, handler) to register Java callback models before constructing the session. ModelHandler receives a UTF-8 JSON request and returns a JSON object. See the [model SDK](models.md) for callback events and lifetime. The network(requestJson, firmwareElf) API initializes the virtual radio; see [virtual radio](network.md).

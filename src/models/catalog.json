@@ -1,0 +1,1354 @@
+[
+  {
+    "name": "led",
+    "bus": "",
+    "terminals": [
+      "IN"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "digital-io",
+    "bus": "",
+    "terminals": [
+      "IO"
+    ],
+    "defaults": {
+      "drive": "high-z"
+    },
+    "runtime": [
+      "drive"
+    ],
+    "address": 0,
+    "fields": {
+      "drive": {
+        "type": "string",
+        "configuration": true,
+        "runtime": true,
+        "enum": [
+          "low",
+          "high",
+          "high-z"
+        ]
+      }
+    }
+  },
+  {
+    "name": "button",
+    "bus": "",
+    "terminals": [
+      "OUT"
+    ],
+    "defaults": {
+      "pressed": false
+    },
+    "runtime": [
+      "pressed"
+    ],
+    "address": 0,
+    "fields": {
+      "pressed": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "hc-sr04",
+    "bus": "",
+    "terminals": [
+      "TRIG",
+      "ECHO"
+    ],
+    "defaults": {
+      "distance_cm": 50
+    },
+    "runtime": [
+      "distance_cm"
+    ],
+    "address": 0,
+    "fields": {
+      "distance_cm": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 2,
+        "maximum": 400
+      }
+    }
+  },
+  {
+    "name": "sg90",
+    "bus": "",
+    "terminals": [
+      "PWM"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "tb6612fng",
+    "bus": "",
+    "terminals": [
+      "STBY",
+      "AIN1",
+      "AIN2",
+      "PWMA",
+      "BIN1",
+      "BIN2",
+      "PWMB"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "rgb-led",
+    "bus": "",
+    "terminals": [
+      "R",
+      "G",
+      "B"
+    ],
+    "defaults": {
+      "common_anode": false
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "common_anode": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": false
+      }
+    }
+  },
+  {
+    "name": "relay",
+    "bus": "",
+    "terminals": [
+      "IN"
+    ],
+    "defaults": {
+      "active_low": false
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "active_low": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": false
+      }
+    }
+  },
+  {
+    "name": "active-buzzer",
+    "bus": "",
+    "terminals": [
+      "IN"
+    ],
+    "defaults": {
+      "active_low": false
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "active_low": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": false
+      }
+    }
+  },
+  {
+    "name": "passive-buzzer",
+    "bus": "",
+    "terminals": [
+      "IN"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "pir",
+    "bus": "",
+    "terminals": [
+      "OUT"
+    ],
+    "defaults": {
+      "detected": false
+    },
+    "runtime": [
+      "detected"
+    ],
+    "address": 0,
+    "fields": {
+      "detected": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "reed-switch",
+    "bus": "",
+    "terminals": [
+      "OUT"
+    ],
+    "defaults": {
+      "closed": false
+    },
+    "runtime": [
+      "closed"
+    ],
+    "address": 0,
+    "fields": {
+      "closed": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "limit-switch",
+    "bus": "",
+    "terminals": [
+      "OUT"
+    ],
+    "defaults": {
+      "pressed": false
+    },
+    "runtime": [
+      "pressed"
+    ],
+    "address": 0,
+    "fields": {
+      "pressed": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "ir-obstacle",
+    "bus": "",
+    "terminals": [
+      "OUT"
+    ],
+    "defaults": {
+      "detected": false
+    },
+    "runtime": [
+      "detected"
+    ],
+    "address": 0,
+    "fields": {
+      "detected": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "rotary-encoder",
+    "bus": "",
+    "terminals": [
+      "A",
+      "B",
+      "SW"
+    ],
+    "defaults": {
+      "phase": 0,
+      "pressed": false
+    },
+    "runtime": [
+      "phase",
+      "pressed",
+      "step"
+    ],
+    "address": 0,
+    "fields": {
+      "phase": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 3
+      },
+      "pressed": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": true
+      },
+      "step": {
+        "type": "integer",
+        "configuration": false,
+        "runtime": true,
+        "minimum": -1,
+        "maximum": 1,
+        "enum": [
+          -1,
+          1
+        ]
+      }
+    }
+  },
+  {
+    "name": "seven-segment",
+    "bus": "",
+    "terminals": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "DP"
+    ],
+    "defaults": {
+      "common_anode": false
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "common_anode": {
+        "type": "boolean",
+        "configuration": true,
+        "runtime": false
+      }
+    }
+  },
+  {
+    "name": "74hc595",
+    "bus": "",
+    "terminals": [
+      "SER",
+      "SRCLK",
+      "RCLK",
+      "OE_N",
+      "SRCLR_N"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "a4988",
+    "bus": "",
+    "terminals": [
+      "STEP",
+      "DIR",
+      "ENABLE_N"
+    ],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "hd44780",
+    "bus": "",
+    "terminals": [
+      "RS",
+      "E",
+      "D4",
+      "D5",
+      "D6",
+      "D7"
+    ],
+    "defaults": {
+      "columns": 16,
+      "rows": 2
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "columns": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 1,
+        "maximum": 40
+      },
+      "rows": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 1,
+        "maximum": 4,
+        "enum": [
+          1,
+          2,
+          4
+        ]
+      }
+    }
+  },
+  {
+    "name": "register-bank",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "registers": {}
+    },
+    "runtime": [
+      "registers"
+    ],
+    "address": 72,
+    "fields": {
+      "registers": {
+        "type": "object",
+        "configuration": true,
+        "runtime": true
+      }
+    }
+  },
+  {
+    "name": "spi-exchange",
+    "bus": "spi",
+    "terminals": [],
+    "defaults": {
+      "response": []
+    },
+    "runtime": [
+      "response"
+    ],
+    "address": 0,
+    "fields": {
+      "response": {
+        "type": "array",
+        "configuration": true,
+        "runtime": true,
+        "item_type": "integer",
+        "item_minimum": 0,
+        "item_maximum": 255
+      }
+    }
+  },
+  {
+    "name": "uart-endpoint",
+    "bus": "uart",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [
+      "send"
+    ],
+    "address": 0,
+    "fields": {
+      "send": {
+        "type": "array",
+        "configuration": false,
+        "runtime": true,
+        "item_type": "integer",
+        "item_minimum": 0,
+        "item_maximum": 255
+      }
+    }
+  },
+  {
+    "name": "rmt-capture",
+    "bus": "rmt",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "adc-source",
+    "bus": "adc",
+    "terminals": [],
+    "defaults": {
+      "raw": 0
+    },
+    "runtime": [
+      "raw"
+    ],
+    "address": 0,
+    "fields": {
+      "raw": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 4095
+      }
+    }
+  },
+  {
+    "name": "pwm-monitor",
+    "bus": "pwm",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "tmp102",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "temperature_c": 25
+    },
+    "runtime": [
+      "temperature_c"
+    ],
+    "address": 72,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -55,
+        "maximum": 125
+      }
+    },
+    "addresses": [
+      72,
+      73,
+      74,
+      75
+    ]
+  },
+  {
+    "name": "max30205",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "temperature_c": 25
+    },
+    "runtime": [
+      "temperature_c"
+    ],
+    "address": 72,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -55,
+        "maximum": 125
+      }
+    },
+    "addresses": [
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79
+    ]
+  },
+  {
+    "name": "bmp180",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "temperature_c": 25,
+      "pressure_pa": 101325
+    },
+    "runtime": [
+      "temperature_c",
+      "pressure_pa"
+    ],
+    "address": 119,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "pressure_pa": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 30000,
+        "maximum": 110000
+      }
+    },
+    "addresses": [
+      119
+    ]
+  },
+  {
+    "name": "bmp280",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "raw_temperature": 519888,
+      "raw_pressure": 415148
+    },
+    "runtime": [
+      "raw_temperature",
+      "raw_pressure"
+    ],
+    "address": 118,
+    "fields": {
+      "raw_temperature": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 1048575
+      },
+      "raw_pressure": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 1048575
+      }
+    },
+    "addresses": [
+      118,
+      119
+    ]
+  },
+  {
+    "name": "tcs34725",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "rgbc": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "runtime": [
+      "rgbc"
+    ],
+    "address": 41,
+    "fields": {
+      "rgbc": {
+        "type": "array",
+        "configuration": true,
+        "runtime": true,
+        "length": 4,
+        "item_type": "integer",
+        "item_minimum": 0,
+        "item_maximum": 65535
+      }
+    },
+    "addresses": [
+      41
+    ]
+  },
+  {
+    "name": "adxl345",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "acceleration_g": [
+        0,
+        0,
+        1
+      ]
+    },
+    "runtime": [
+      "acceleration_g"
+    ],
+    "address": 83,
+    "fields": {
+      "acceleration_g": {
+        "type": "array",
+        "configuration": true,
+        "runtime": true,
+        "length": 3,
+        "item_type": "number",
+        "item_minimum": -16,
+        "item_maximum": 16
+      }
+    },
+    "addresses": [
+      29,
+      83
+    ]
+  },
+  {
+    "name": "ssd1306",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [],
+    "address": 60,
+    "fields": {},
+    "addresses": [
+      60,
+      61
+    ]
+  },
+  {
+    "name": "24c02",
+    "bus": "i2c",
+    "terminals": [],
+    "defaults": {
+      "data": []
+    },
+    "runtime": [],
+    "address": 80,
+    "fields": {
+      "data": {
+        "type": "array",
+        "configuration": true,
+        "runtime": false,
+        "item_type": "integer",
+        "item_minimum": 0,
+        "item_maximum": 255
+      }
+    },
+    "addresses": [
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87
+    ]
+  },
+  {
+    "name": "ws2812",
+    "bus": "rmt",
+    "terminals": [],
+    "defaults": {
+      "count": 8
+    },
+    "runtime": [],
+    "address": 0,
+    "fields": {
+      "count": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 1,
+        "maximum": 1024
+      }
+    }
+  },
+  {
+    "name": "max7219",
+    "bus": "spi",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "potentiometer",
+    "bus": "adc",
+    "terminals": [],
+    "defaults": {
+      "position": 0.5
+    },
+    "runtime": [
+      "position"
+    ],
+    "address": 0,
+    "fields": {
+      "position": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 1
+      }
+    }
+  },
+  {
+    "name": "photoresistor",
+    "bus": "adc",
+    "terminals": [],
+    "defaults": {
+      "light": 0.5
+    },
+    "runtime": [
+      "light"
+    ],
+    "address": 0,
+    "fields": {
+      "light": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 1
+      }
+    }
+  },
+  {
+    "name": "uart-loopback",
+    "bus": "uart",
+    "terminals": [],
+    "defaults": {},
+    "runtime": [],
+    "address": 0,
+    "fields": {}
+  },
+  {
+    "name": "aht20",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 56,
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "addresses": [
+      56
+    ]
+  },
+  {
+    "name": "aht21",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 56,
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "addresses": [
+      56
+    ]
+  },
+  {
+    "name": "sht21",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 64,
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "addresses": [
+      64
+    ]
+  },
+  {
+    "name": "htu21d",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 64,
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "addresses": [
+      64
+    ]
+  },
+  {
+    "name": "si7021",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 64,
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "addresses": [
+      64
+    ]
+  },
+  {
+    "name": "pcf8574",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 32,
+    "defaults": {
+      "inputs": 65535
+    },
+    "runtime": [
+      "inputs"
+    ],
+    "fields": {
+      "inputs": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 65535
+      }
+    },
+    "addresses": [
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ]
+  },
+  {
+    "name": "pcf8574a",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 56,
+    "defaults": {
+      "inputs": 65535
+    },
+    "runtime": [
+      "inputs"
+    ],
+    "fields": {
+      "inputs": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 65535
+      }
+    },
+    "addresses": [
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63
+    ]
+  },
+  {
+    "name": "mcp23008",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 32,
+    "defaults": {
+      "inputs": 65535
+    },
+    "runtime": [
+      "inputs"
+    ],
+    "fields": {
+      "inputs": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 65535
+      }
+    },
+    "addresses": [
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ]
+  },
+  {
+    "name": "mcp23017",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 32,
+    "defaults": {
+      "inputs": 65535
+    },
+    "runtime": [
+      "inputs"
+    ],
+    "fields": {
+      "inputs": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 65535
+      }
+    },
+    "addresses": [
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ]
+  },
+  {
+    "name": "dht11",
+    "bus": "",
+    "terminals": [
+      "DATA"
+    ],
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "address": 0,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 50
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "wiring": {
+      "pull": "up",
+      "open_drain_mcu": true
+    }
+  },
+  {
+    "name": "dht22",
+    "bus": "",
+    "terminals": [
+      "DATA"
+    ],
+    "defaults": {
+      "temperature_c": 25,
+      "humidity_percent": 50
+    },
+    "runtime": [
+      "temperature_c",
+      "humidity_percent"
+    ],
+    "address": 0,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 80
+      },
+      "humidity_percent": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "wiring": {
+      "pull": "up",
+      "open_drain_mcu": true
+    }
+  },
+  {
+    "name": "ds18b20",
+    "bus": "",
+    "terminals": [
+      "DQ"
+    ],
+    "defaults": {
+      "temperature_c": 25
+    },
+    "runtime": [
+      "temperature_c"
+    ],
+    "address": 0,
+    "fields": {
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -55,
+        "maximum": 125
+      }
+    },
+    "wiring": {
+      "pull": "up",
+      "open_drain_mcu": true
+    }
+  },
+  {
+    "name": "mpu6050",
+    "bus": "i2c",
+    "terminals": [],
+    "address": 104,
+    "defaults": {
+      "acceleration_g": [
+        0,
+        0,
+        1
+      ],
+      "gyro_dps": [
+        0,
+        0,
+        0
+      ],
+      "temperature_c": 25
+    },
+    "runtime": [
+      "acceleration_g",
+      "gyro_dps",
+      "temperature_c"
+    ],
+    "fields": {
+      "acceleration_g": {
+        "type": "array",
+        "configuration": true,
+        "runtime": true,
+        "length": 3,
+        "item_type": "number",
+        "item_minimum": -16,
+        "item_maximum": 16
+      },
+      "gyro_dps": {
+        "type": "array",
+        "configuration": true,
+        "runtime": true,
+        "length": 3,
+        "item_type": "number",
+        "item_minimum": -2000,
+        "item_maximum": 2000
+      },
+      "temperature_c": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": -40,
+        "maximum": 85
+      }
+    },
+    "addresses": [
+      104,
+      105
+    ]
+  },
+  {
+    "name": "st7789",
+    "bus": "spi",
+    "terminals": [],
+    "address": 0,
+    "defaults": {
+      "dc_pin": 14
+    },
+    "runtime": [],
+    "fields": {
+      "dc_pin": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 0,
+        "maximum": 48
+      }
+    }
+  },
+  {
+    "name": "ili9341",
+    "bus": "spi",
+    "terminals": [],
+    "address": 0,
+    "defaults": {
+      "dc_pin": 14
+    },
+    "runtime": [],
+    "fields": {
+      "dc_pin": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 0,
+        "maximum": 48
+      }
+    }
+  },
+  {
+    "name": "spi-nor",
+    "bus": "spi",
+    "terminals": [],
+    "address": 0,
+    "defaults": {
+      "capacity_bytes": 1048576
+    },
+    "runtime": [],
+    "fields": {
+      "capacity_bytes": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 65536,
+        "maximum": 16777216,
+        "power_of_two": true
+      }
+    }
+  },
+  {
+    "name": "sd-spi",
+    "bus": "spi",
+    "terminals": [],
+    "address": 0,
+    "defaults": {
+      "blocks": 8192
+    },
+    "runtime": [],
+    "fields": {
+      "blocks": {
+        "type": "integer",
+        "configuration": true,
+        "runtime": false,
+        "minimum": 8192,
+        "maximum": 131072,
+        "multiple_of": 1024
+      }
+    }
+  },
+  {
+    "name": "voltage-source",
+    "bus": "adc",
+    "terminals": [],
+    "address": 0,
+    "defaults": {
+      "volts": 1.1
+    },
+    "runtime": [
+      "volts"
+    ],
+    "fields": {
+      "volts": {
+        "type": "number",
+        "configuration": true,
+        "runtime": true,
+        "minimum": 0,
+        "maximum": 3.3
+      }
+    }
+  }
+]

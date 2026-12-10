@@ -13,6 +13,13 @@ uint32_t pn_abi_version(void);
 /* A session and its returned error pointer are local to the creating thread.
  * Calls are serialized by the host. Destroy a session after a panic error. */
 pn_session *pn_create(const char *circuit_json);
+/* Synchronous model callback on the creating thread. Write NUL-terminated UTF-8 JSON
+ * to response (capacity includes NUL). Return 0 on success. Do not call Pinarium
+ * session operations from a callback. Context ownership transfers on entry; release
+ * is invoked once at destruction or creation failure. */
+typedef int32_t (*pn_model_callback)(void *context, const char *request, char *response, size_t capacity);
+typedef void (*pn_model_release)(void *context);
+pn_session *pn_create_host(const char *circuit_json, const char *definitions_json, pn_model_callback callback, void *context, pn_model_release release);
 void pn_destroy(pn_session *session);
 /* Borrowed until the next operation on the session; NULL session selects create error. */
 const char *pn_last_error(const pn_session *session);
@@ -41,6 +48,8 @@ int32_t pn_push_pcm(pn_session *session, uint32_t port, const int16_t *data, siz
 int32_t pn_audio_snapshot(pn_session *session, uint8_t **out_data, size_t *size, uint32_t *rate, uint64_t *total_frames);
 /* Debug request and result JSON; release result with pn_free_string. */
 int32_t pn_debug(pn_session *session, const char *request_json, char **out_json);
+/* Virtual radio request; optional firmware ELF for BLE initialization. */
+int32_t pn_network(pn_session *session, const char *request_json, const uint8_t *data, size_t size, char **out_json);
 void pn_free_string(char *value);
 void pn_free_bytes(uint8_t *data, size_t size);
 

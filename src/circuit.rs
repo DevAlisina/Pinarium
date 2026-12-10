@@ -17,6 +17,7 @@ pub struct Circuit {
     pub connections:Vec<[String;2]>,
     #[serde(default)] pub peripherals:Vec<PeripheralConfig>,
     #[serde(default)] pub nets:Vec<NetConfig>,
+    #[serde(default)] pub models:Vec<crate::extension::Definition>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -146,7 +147,7 @@ impl VirtualBoard {
                     let net=&mut self.nets[n];let level=net.resolve(None);let changed=net.level!=level;net.level=level;
                     let inputs=net.gpio.iter().map(|(pin,name)|{
                         let external=net.resolve(Some(name.as_str()));
-                        (*pin,if level==Level::Conflict{None}else{external.boolean()})
+                        (*pin,if external==Level::HighZ||level==Level::Conflict{None}else{level.boolean()})
                     }).collect::<Vec<_>>();
                     (net.id.clone(),level,changed,if changed{net.listeners.clone()}else{Vec::new()},inputs)
                 };
@@ -251,7 +252,7 @@ impl BoardModel for Adapter{
     fn rmt_frame(&mut self,pin:u8,bits:&[bool]){self.0.borrow_mut().transport.rmt_frame(pin,bits);}
     fn guest_reset(&mut self,cycle:u64,cause:u32){
         let mut b=self.0.borrow_mut();let pins=b.gpio.keys().map(|&p|(p,None)).collect();
-        b.observe_many(cycle,pins);b.transport.reset(cycle);b.pwm.clear();
+        b.observe_many(cycle,pins);let controls:Vec<_>=b.transport.control_pins().collect();for pin in controls{b.transport.gpio_control(pin,None);}b.transport.reset(cycle);b.pwm.clear();
         for d in b.devices.values_mut(){for(name,dir)in d.model.terminals(){if dir.receives(){d.model.pwm(name,None);}}}
         b.event(cycle,"guest-reset",json!({"cause":cause}));
     }
@@ -259,6 +260,8 @@ impl BoardModel for Adapter{
         let mut b=self.0.borrow_mut();
         let pins=b.gpio.keys().map(|&p|(p,routes.software_output(p))).collect();
         b.observe_many(cycle,pins);
+        let controls:Vec<_>=b.transport.control_pins().map(|p|(p,routes.software_output(p))).collect();
+        for(pin,level)in controls{b.transport.gpio_control(pin,level);}
     }
     fn input_levels(&self)->Vec<(u8,bool)>{self.0.borrow().driven.iter().map(|(&p,&v)|(p,v)).collect()}
     fn next_deadline(&self)->Option<u64>{self.0.borrow().pending.first_key_value().map(|(&t,_)|t)}

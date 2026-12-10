@@ -38,12 +38,13 @@ pub trait Component {
     }
 }
 
-type Factory = Box<dyn Fn(Value) -> Result<Box<dyn Component>, String>>;
+type Factory = std::rc::Rc<dyn Fn(Value) -> Result<Box<dyn Component>, String>>;
 
-pub struct ComponentRegistry { factories: BTreeMap<String, Factory> }
+#[derive(Clone)]
+pub struct ComponentRegistry { factories: BTreeMap<String, Factory>, descriptors:BTreeMap<String,Value> }
 impl Default for ComponentRegistry {
     fn default() -> Self {
-        let mut registry = Self { factories: BTreeMap::new() };
+        let mut registry = Self { factories: BTreeMap::new(), descriptors:BTreeMap::new() };
         for name in ["led", "button", "hc-sr04", "sg90", "tb6612fng"] {
             registry.register(name, |config| {
                 build(serde_json::from_value(config).map_err(|e| e.to_string())?)
@@ -51,13 +52,14 @@ impl Default for ComponentRegistry {
         }
         crate::models::digital::register(&mut registry);
         registry.register("digital-io",crate::signal::digital_io).expect("unique model");
+        crate::models::sensors::register_digital(&mut registry);
         registry
     }
 }
 impl ComponentRegistry {
     pub fn register(&mut self, name: &str, factory: impl Fn(Value) -> Result<Box<dyn Component>, String> + 'static) -> Result<(), String> {
         if name.is_empty() || self.factories.contains_key(name) { return Err("invalid or duplicate model type".into()); }
-        self.factories.insert(name.into(), Box::new(factory));
+        self.factories.insert(name.into(), std::rc::Rc::new(factory));
         Ok(())
     }
     pub fn create(&self, config: Value) -> Result<Box<dyn Component>, String> {
@@ -65,6 +67,11 @@ impl ComponentRegistry {
         let factory = self.factories.get(name).ok_or_else(|| format!("unknown component type {name}"))?;
         factory(config)
     }
+    pub fn register_described(&mut self,name:&str,descriptor:Value,factory:impl Fn(Value)->Result<Box<dyn Component>,String>+'static)->Result<(),String>{
+        if descriptor.get("name").and_then(Value::as_str)!=Some(name){return Err("descriptor name mismatch".into())}
+        self.register(name,factory)?;self.descriptors.insert(name.into(),descriptor);Ok(())
+    }
+    pub fn descriptor(&self,name:&str)->Option<&Value>{self.descriptors.get(name)}
     pub fn names(&self) -> Vec<&str> { self.factories.keys().map(String::as_str).collect() }
 }
 

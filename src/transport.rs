@@ -42,6 +42,10 @@ pub trait PeripheralModel {
     fn uart_rx(&mut self, _limit: usize) -> Vec<u8> { Vec::new() }
     fn rmt_frame(&mut self, _bits: &[bool]) {}
     fn adc_raw(&self) -> Option<u16> { None }
+    fn analog_voltage(&self)->Option<f32>{None}
+    fn control_pins(&self)->Vec<u8>{Vec::new()}
+    fn gpio_control(&mut self,_pin:u8,_level:Option<bool>){}
+    fn spi_chip_select(&mut self,_pin:u8,_level:Option<bool>){}
     fn sample_adc(&mut self, _generation: u64, _raw: u16) {}
     fn sample_pwm(&mut self, _signal: Option<(f64, u32)>) {}
     fn guest_reset(&mut self) {}
@@ -51,23 +55,32 @@ pub trait PeripheralModel {
     fn advance_to(&mut self, _cycle: u64) {}
 }
 
-type Factory = Box<dyn Fn(&Connection, Value) -> Result<Box<dyn PeripheralModel>, String>>;
-pub struct DeviceRegistry { factories: BTreeMap<String, Factory> }
+type Factory = Rc<dyn Fn(&Connection, Value) -> Result<Box<dyn PeripheralModel>, String>>;
+#[derive(Clone)]
+pub struct DeviceRegistry { factories: BTreeMap<String, Factory>, descriptors:BTreeMap<String,Value> }
 impl Default for DeviceRegistry {
     fn default() -> Self {
-        let mut registry = Self { factories: BTreeMap::new() };
+        let mut registry = Self { factories: BTreeMap::new(), descriptors:BTreeMap::new() };
         for name in ["register-bank", "spi-exchange", "uart-endpoint", "rmt-capture", "adc-source", "pwm-monitor"] {
             registry.register(name, builtin).expect("unique built-in model");
         }
         crate::models::peripheral::register(&mut registry);
+        crate::models::sensors::register_peripheral(&mut registry);
+        crate::models::storage::register(&mut registry);
+        crate::models::display::register(&mut registry);
         registry
     }
 }
 impl DeviceRegistry {
     pub fn register(&mut self, name: &str, factory: impl Fn(&Connection, Value) -> Result<Box<dyn PeripheralModel>, String> + 'static) -> Result<(), String> {
         if name.is_empty() || self.factories.contains_key(name) { return Err("invalid or duplicate peripheral model".into()); }
-        self.factories.insert(name.into(), Box::new(factory)); Ok(())
+        self.factories.insert(name.into(), Rc::new(factory)); Ok(())
     }
+    pub fn register_described(&mut self,name:&str,descriptor:Value,factory:impl Fn(&Connection,Value)->Result<Box<dyn PeripheralModel>,String>+'static)->Result<(),String>{
+        if descriptor.get("name").and_then(Value::as_str)!=Some(name){return Err("descriptor name mismatch".into())}
+        self.register(name,factory)?;self.descriptors.insert(name.into(),descriptor);Ok(())
+    }
+    pub fn descriptor(&self,name:&str)->Option<&Value>{self.descriptors.get(name)}
     pub fn names(&self) -> Vec<&str> { self.factories.keys().map(String::as_str).collect() }
     pub fn create(&self, connection: &Connection, config: Value) -> Result<Box<dyn PeripheralModel>, String> {
         let config = if config.is_null() {
@@ -232,6 +245,9 @@ impl I2cDevice for I2cAdapter {
 pub(crate) struct Transport {
     endpoints: BTreeMap<String, SharedEndpoint>,
     clocked: Vec<SharedEndpoint>,
+    controls:BTreeMap<u8,Vec<SharedEndpoint>>,
+    selects:BTreeMap<u8,Vec<SharedEndpoint>>,
+    control_levels:BTreeMap<u8,Option<bool>>,
     clock: Rc<Cell<u64>>,
     events: SharedEvents,
     hz: u64,
@@ -277,13 +293,18 @@ impl Transport {
                 Connection::Pwm { pin } => { if !chip.output_gpio(*pin){return Err("PWM requires an output-capable GPIO".into())} claim(*pin,config.id.clone())?; },
             }
             let mut model = registry.create(&config.connection,config.model)?;
+            for pin in model.control_pins(){if !chip.output_gpio(pin){return Err("invalid peripheral control pin".into())}claim(pin,format!("{}:control",config.id))?;}
             model.set_clock_hz(hz);
             endpoints.insert(config.id,Rc::new(RefCell::new(Endpoint {
                 connection:config.connection,model,uart_next:0,last_adc:None,last_pwm:None
             })));
         }
         let clocked=endpoints.values().filter(|e|e.borrow().model.uses_clock()).cloned().collect();
-        Ok(Self { endpoints, clocked, clock: Rc::new(Cell::new(0)), events, hz })
+        let mut controls:BTreeMap<u8,Vec<SharedEndpoint>>=BTreeMap::new();
+        for endpoint in endpoints.values(){for pin in endpoint.borrow().model.control_pins(){controls.entry(pin).or_default().push(endpoint.clone());}}
+        let mut selects:BTreeMap<u8,Vec<SharedEndpoint>>=BTreeMap::new();
+        for e in endpoints.values(){if let Connection::Spi{cs,..}=&e.borrow().connection{selects.entry(*cs).or_default().push(e.clone());}}
+        Ok(Self { endpoints, clocked, controls, selects, control_levels:BTreeMap::new(), clock: Rc::new(Cell::new(0)), events, hz })
     }
     pub fn set_clock(&self, cycle:u64) {
         if cycle<=self.clock.get(){return}
@@ -309,6 +330,12 @@ impl Transport {
             });
             Some((bus,address,device))
         }).collect()
+    }
+    pub fn control_pins(&self)->impl Iterator<Item=u8>+'_ {self.controls.keys().chain(self.selects.keys()).copied()}
+    pub fn gpio_control(&mut self,pin:u8,level:Option<bool>){
+        if self.control_levels.insert(pin,level)==Some(level){return}
+        if let Some(endpoints)=self.controls.get(&pin){for e in endpoints{e.borrow_mut().model.gpio_control(pin,level);}}
+        if let Some(endpoints)=self.selects.get(&pin){for e in endpoints{e.borrow_mut().model.spi_chip_select(pin,level);}}
     }
     pub fn has_spi(&self)->bool { self.endpoints.values().any(|e|matches!(&e.borrow().connection,Connection::Spi{..})) }
     pub fn has_uart(&self)->bool { self.endpoints.values().any(|e|matches!(&e.borrow().connection,Connection::Uart{..})) }
@@ -366,7 +393,8 @@ impl Transport {
         for e in self.endpoints.values() {
             let e=e.borrow();
             if let Connection::Adc {pin}=&e.connection {
-                if let Some(raw)=e.model.adc_raw() {
+                if let Some(volts)=e.model.analog_voltage(){bus.analog_set(*pin,esp_periph::AnalogSource::Const(volts));}
+                else if let Some(raw)=e.model.adc_raw() {
                     if !bus.adc_set_raw(*pin,raw) {return Err(format!("invalid ADC source on GPIO{pin}"));}
                 }
             }

@@ -11,8 +11,9 @@ Pinarium provides a platform-independent Rust library and C ABI. The ESP32, ESP3
 | Backend | Chip profiles, emulator dispatch and peripheral access |
 | Session | Firmware loading, lifecycle, execution budgets, clock and console |
 | Circuit | Component instances, terminals, connections, signal net resolution and scheduled transitions |
-| Components | Digital component models and registration |
+| Components | Digital component models, portable definitions and host registration |
 | Transport | Routed I²C, SPI, UART, RMT, ADC and PWM endpoints |
+| Virtual radio | Isolated Wi-Fi access point and BLE peer control |
 | Debugger | Logic capture, VCD, instruction breakpoints, memory watchpoints and inspection |
 | Host interface | Rust, C and Java APIs, state snapshots, event streams and PCM exchange |
 
@@ -34,3 +35,5 @@ See the [Android SDK guide](docs/android.md) for AAR installation, Java integrat
 ## Dependencies
 
 esp32sim is distributed under the MIT license.
+
+See [model SDK](docs/models.md) and [virtual radio](docs/network.md) for the extension and networking contracts.

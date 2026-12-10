@@ -7,6 +7,10 @@ pub mod session;
 pub mod transport;
 pub mod events;
 pub mod models;
+pub mod catalog;
+pub mod extension;
+pub mod host;
+pub mod network;
 mod ffi;
 
 pub use circuit::Circuit;

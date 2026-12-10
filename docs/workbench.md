@@ -33,3 +33,7 @@ Use `-PpinariumAar=/absolute/path/to/pinarium.aar` to consume a packaged SDK and
 ## Debugger
 
 The Debug menu configures net capture, displays waveforms and exports VCD, manages PC breakpoints and aligned word-change watchpoints, displays registers and memory, and reads per-controller UART TX writes. Edit explicit named nets in the circuit JSON editor. A debug stop pauses execution; remove the matching PC breakpoint before resuming past it.
+
+## Model catalog and virtual radio
+
+Device forms use the engine's model_catalog descriptors. Portable custom models defined in the circuit's models array appear in the same catalog. Single-wire sensor forms create a pulled-up open-drain net. TFT snapshots are displayed as RGB565 images. Virtual radio setup configures a Wi-Fi AP or BLE initialization before boot; the Radio monitor reads BLE status and logs and sends virtual peer commands.

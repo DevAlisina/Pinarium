@@ -262,3 +262,76 @@ JNI_METHOD(jbyteArray, debug)(JNIEnv *env, jclass cls, jlong h, jbyteArray reque
     pn_free_string(result);
     return bytes;
 }
+
+JNI_METHOD(jbyteArray, network)(JNIEnv *env, jclass cls, jlong h, jbyteArray request, jbyteArray data) {
+    UNUSED(cls);
+    char *input=cstring(env,request);
+    if(!input)return NULL;
+    jsize n=0;
+    jbyte *p=input_bytes(env,data,&n);
+    if(!p){free(input);return NULL;}
+    char *result=NULL;
+    int status=pn_network(session(h),input,(const uint8_t *)p,(size_t)n,&result);
+    (*env)->ReleaseByteArrayElements(env,data,p,JNI_ABORT);
+    free(input);
+    if(!checked(env,session(h),status))return NULL;
+    jbyteArray output=byte_array(env,result,strlen(result));
+    pn_free_string(result);
+    return output;
+}
+
+typedef struct { JavaVM *vm; jobject callback; jmethodID dispatch; } model_context;
+static void model_release(void *opaque) {
+    model_context *context = opaque;
+    if (!context) return;
+    JNIEnv *env = NULL;
+    if ((*context->vm)->GetEnv(context->vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK)
+        (*env)->DeleteGlobalRef(env, context->callback);
+    free(context);
+}
+static int32_t model_call(void *opaque, const char *request, char *response, size_t capacity) {
+    model_context *context = opaque;
+    JNIEnv *env = NULL;
+    if ((*context->vm)->GetEnv(context->vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return -1;
+    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { (*env)->ExceptionClear(env); return -1; }
+    int32_t status = -1;
+    jbyteArray input = byte_array(env, request, strlen(request));
+    if (input && !(*env)->ExceptionCheck(env)) {
+        jbyteArray output = (jbyteArray)(*env)->CallObjectMethod(env, context->callback, context->dispatch, input);
+        if (output && !(*env)->ExceptionCheck(env)) {
+            jsize n = (*env)->GetArrayLength(env, output);
+            if ((size_t)n < capacity) {
+                (*env)->GetByteArrayRegion(env, output, 0, n, (jbyte *)response);
+                if (!(*env)->ExceptionCheck(env) && !memchr(response, 0, (size_t)n)) {
+                    response[n] = 0; status = 0;
+                }
+            }
+        }
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return status;
+}
+JNI_METHOD(jlong, createHost)(JNIEnv *env, jclass cls, jbyteArray circuit, jbyteArray definitions, jobject callback) {
+    UNUSED(cls);
+    char *c = cstring(env, circuit);
+    if (!c) return 0;
+    char *d = cstring(env, definitions);
+    if (!d) { free(c); return 0; }
+    model_context *context = calloc(1, sizeof(*context));
+    if (!context) { free(c); free(d); throw_class(env,"java/lang/OutOfMemoryError","Host model context"); return 0; }
+    if (!callback || (*env)->GetJavaVM(env, &context->vm) != JNI_OK) {
+        free(c); free(d); free(context); throw_class(env,"java/lang/IllegalArgumentException","Invalid host model callback"); return 0;
+    }
+    jclass type = (*env)->GetObjectClass(env, callback);
+    if (type) context->dispatch = (*env)->GetMethodID(env,type,"dispatch","([B)[B");
+    if (context->dispatch && !(*env)->ExceptionCheck(env)) context->callback = (*env)->NewGlobalRef(env,callback);
+    if (!context->callback || (*env)->ExceptionCheck(env)) {
+        if (context->callback) (*env)->DeleteGlobalRef(env,context->callback);
+        free(c); free(d); free(context); return 0;
+    }
+    pn_session *s = pn_create_host(c,d,model_call,context,model_release);
+    free(c); free(d);
+    if (!s) throw_native(env,NULL);
+    return (jlong)(uintptr_t)s;
+}

@@ -16,10 +16,10 @@ final class DevicePreview extends View {
     void show(String model,JSONObject value){
         if(!type.equals(model)){oled=null;version=Long.MIN_VALUE;}
         type=model;state=value;
-        if(value!=null && "ssd1306".equals(type)){
+        if(value!=null && isDisplay(type)){
             int w=value.optInt("width"),h=value.optInt("height");
             JSONArray pixels=value.optJSONArray("pixels");long v=value.optLong("version");
-            if(pixels!=null&&w>0&&h>0&&w<=256&&h<=128&&pixels.length()==w*h&&(oled==null||v!=version)){
+            if(pixels!=null&&w>0&&h>0&&w<=480&&h<=480&&pixels.length()==w*h&&(oled==null||v!=version)){
                 int[] colors=new int[w*h];
                 for(int i=0;i<colors.length;i++){int p=pixels.optInt(i);colors[i]=Color.rgb(((p>>11)&31)*255/31,((p>>5)&63)*255/63,(p&31)*255/31);}
                 oled=Bitmap.createBitmap(colors,w,h,Bitmap.Config.ARGB_8888);version=v;
@@ -27,6 +27,7 @@ final class DevicePreview extends View {
         }
         invalidate();
     }
+    private static boolean isDisplay(String type){return "ssd1306".equals(type)||"st7789".equals(type)||"ili9341".equals(type);}
     private void text(Canvas c,String s,float x,float y,float size,int color){
         paint.setColor(color);paint.setTextSize(size);paint.setTypeface(Typeface.MONOSPACE);c.drawText(s,x,y,paint);
     }
@@ -37,7 +38,7 @@ final class DevicePreview extends View {
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);float w=getWidth(),h=getHeight();c.drawColor(0xffeeeeee);
         if(state==null){text(c,"No component selected",12,h/2,Math.min(24,w/18),Color.DKGRAY);return;}
-        if("ssd1306".equals(type)&&oled!=null){
+        if(isDisplay(type)&&oled!=null){
             c.drawColor(Color.BLACK);float scale=Math.min(w/oled.getWidth(),h/oled.getHeight());
             float dw=oled.getWidth()*scale,dh=oled.getHeight()*scale;paint.setFilterBitmap(false);
             c.drawBitmap(oled,null,new RectF((w-dw)/2,(h-dh)/2,(w+dw)/2,(h+dh)/2),paint);return;

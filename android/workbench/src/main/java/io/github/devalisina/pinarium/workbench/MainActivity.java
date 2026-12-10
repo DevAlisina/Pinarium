@@ -27,7 +27,7 @@ import java.util.Arrays;
 
 public final class MainActivity extends Activity {
     private static final String[] BOARDS = {"esp32-s3", "esp32", "esp32-c3", "esp32-c6"};
-    private static final int PICK_ROM = 10, PICK_IMAGE = 11, OPEN_JSON = 12, SAVE_JSON = 13, PICK_PCM = 14, SAVE_WAV = 15, SAVE_VCD = 16;
+    private static final int PICK_ROM = 10, PICK_IMAGE = 11, OPEN_JSON = 12, SAVE_JSON = 13, PICK_PCM = 14, SAVE_WAV = 15, SAVE_VCD = 16, PICK_BLE_ELF = 17;
     private static final String INITIAL = "{\n  \"board\": \"esp32-s3\",\n  \"components\": [],\n  \"connections\": []\n}";
     private final List<FlashRow> images = new ArrayList<>();
     private SimulationWorker worker;
@@ -54,7 +54,10 @@ public final class MainActivity extends Activity {
     private PinariumSession.AudioSnapshot capture;
     private android.media.MediaPlayer player;
     private String vcdExport="";
-    private Button debugButton;
+    private Button debugButton,radioSetup,radioMonitor;
+    private String wifiConfig;
+    private SimulationWorker.Source bleElf;
+    private boolean fullBle;
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
     private LinearLayout vertical() {
@@ -179,6 +182,7 @@ public final class MainActivity extends Activity {
         content.addView(chip);
         capabilitiesButton=button("Chip capabilities",v->inspectCapabilities());
         content.addView(capabilitiesButton);
+        radioSetup=button("Virtual radio setup",v->radioSetupDialog());content.addView(radioSetup);
         chip.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
@@ -225,7 +229,8 @@ public final class MainActivity extends Activity {
         equal(actions, parameter); equal(actions, send); monitor.addView(actions);
         LinearLayout extra=horizontal();
         audio=button("Audio / PCM",v->audioDialog());
-        equal(extra,audio);debugButton=button("Debug",v->debugMenu());equal(extra,debugButton);equal(extra,button("Clear logs",v->worker.clearLogs()));
+        equal(extra,audio);debugButton=button("Debug",v->debugMenu());equal(extra,debugButton);radioMonitor=button("Radio",v->radioMenu());equal(extra,radioMonitor);
+        monitor.addView(button("Clear logs",v->worker.clearLogs()));
         monitor.addView(extra);
         devicePane=vertical();
         deviceSelect=spinner(new String[]{"No devices"});
@@ -287,7 +292,7 @@ public final class MainActivity extends Activity {
     private void loadDemo() {
         if (busy || !"idle".equals(mode)) return;
         try {
-            editor.setText(readText(getAssets().open("demo/circuit.json")));
+            editor.setText(readText(getAssets().open("demo/circuit.json")));wifiConfig=null;bleElf=null;fullBle=false;
             rom = new SimulationWorker.Source(null,"demo/rom.elf");
             romLabel.setText("Built-in S3 ROM");
             images.clear(); imageList.removeAllViews();
@@ -315,7 +320,7 @@ public final class MainActivity extends Activity {
             if (selected.isEmpty()) throw new IllegalArgumentException("Choose at least one flash image");
             activeCircuit=c;activeCaps=null;capture=null;deviceIds=new String[0];preview.show("",null);
             busy = true; status.setText("Loading firmware…"); refreshControls(); show(2);
-            worker.start(c.toString(),rom,selected);
+            worker.start(c.toString(),rom,selected,wifiConfig,bleElf,fullBle);
         } catch (Exception e) { notice(e.getMessage()); }
     }
     private void updated(String mode, String snapshot, String info, String uart, String events, String message) {
@@ -323,7 +328,7 @@ public final class MainActivity extends Activity {
         this.snapshot = snapshot; this.serial = uart; this.events = events;
         if("idle".equals(mode)){activeCaps=null;activeCircuit=null;}
         if(!message.isEmpty() || !status.getText().toString().startsWith(mode))status.setText(mode + (message.isEmpty() ? "" : " · " + message));
-        if(!"idle".equals(mode)&&activeCaps==null&&!capsPending){capsPending=true;worker.inspect("",false,(value,error)->{capsPending=false;if(value!=null)try{activeCaps=new JSONObject(value);renderMonitor();}catch(JSONException ignored){}});}
+        if(!"idle".equals(mode)&&activeCaps==null&&!capsPending){capsPending=true;worker.inspect("",false,(value,error)->{capsPending=false;if(value!=null)try{activeCaps=new JSONObject(value);Catalog.load(activeCaps);renderMonitor();}catch(JSONException ignored){}});}
         clock.setText(info);
         refreshControls();
         if (tab == 2) renderMonitor();
@@ -335,7 +340,7 @@ public final class MainActivity extends Activity {
         pause.setText(paused ? "Resume" : "Pause");
         reset.setEnabled(!busy && !idle); stop.setEnabled(!busy && !idle && !"stopped".equals(mode));
         step.setEnabled(!busy&&paused); closeGuest.setEnabled(!busy&&!idle);
-        deviceEdit.setEnabled(idle);validate.setEnabled(idle);audio.setEnabled(!busy&&!idle);debugButton.setEnabled(!busy&&!idle);
+        deviceEdit.setEnabled(idle);validate.setEnabled(idle);audio.setEnabled(!busy&&!idle);debugButton.setEnabled(!busy&&!idle);radioSetup.setEnabled(idle);radioMonitor.setEnabled(!busy&&!idle);
         demo.setEnabled(idle); chip.setEnabled(idle); romButton.setEnabled(idle); addImage.setEnabled(idle);
         editor.setEnabled(idle);
         for (FlashRow row : images) { row.offset.setEnabled(idle); row.choose.setEnabled(idle); row.remove.setEnabled(idle); }
@@ -395,6 +400,7 @@ public final class MainActivity extends Activity {
         if (result != RESULT_OK || data == null || data.getData() == null) { pendingImage=null; return; }
         Uri uri = data.getData();
         try {
+            if(request==PICK_BLE_ELF){bleElf=new SimulationWorker.Source(uri,null);fullBle=false;notice("BLE ELF: "+filename(uri));return;}
             if(request==PICK_PCM){worker.queuePcm(pcmPort,uri,(value,error)->notice(error==null?value:error));return;}
             if(request==SAVE_VCD){final byte[] bytes=vcdExport.getBytes(StandardCharsets.UTF_8);new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open VCD output");out.write(bytes);runOnUiThread(()->notice("VCD exported"));}catch(Exception e){runOnUiThread(()->notice(e.getMessage()));}},"vcd-export").start();return;}
             if(request==SAVE_WAV){if(capture!=null)worker.saveAudio(uri,capture,(value,error)->notice(error==null?value:error));return;}
@@ -464,11 +470,11 @@ public final class MainActivity extends Activity {
     private void editDevices(){
         try{
             JSONObject c=draft();String board=c.getString("board");
-            String empty=new JSONObject().put("board",board).put("components",new JSONArray()).put("connections",new JSONArray()).toString();
+            String empty=new JSONObject().put("board",board).put("components",new JSONArray()).put("connections",new JSONArray()).put("models",c.optJSONArray("models")==null?new JSONArray():c.optJSONArray("models")).toString();
             worker.inspect(empty,true,(value,error)->{
                 if(error!=null){notice(error);return;}
                 if(!"idle".equals(mode))return;
-                try{deviceList(c,new JSONObject(value));}catch(Exception e){notice(e.getMessage());}
+                try{JSONObject caps=new JSONObject(value);Catalog.load(caps);deviceList(c,caps);}catch(Exception e){notice(e.getMessage());}
             });
         }catch(Exception e){notice(e.getMessage());}
     }
@@ -530,7 +536,10 @@ public final class MainActivity extends Activity {
                         Catalog.array(c,"components").put(item);
                         for(int i=0;i<terminals.length;i++){
                             if(pins.get(i).getSelectedItemPosition()==0)throw new IllegalArgumentException("Select GPIO for "+terminals[i]);
-                            Catalog.array(c,"connections").put(new JSONArray().put("esp32.GPIO"+pins.get(i).getSelectedItem()).put(name+"."+terminals[i]));
+                            String gpio="esp32.GPIO"+pins.get(i).getSelectedItem(),terminal=name+"."+terminals[i];
+                            if(type.equals("dht11")||type.equals("dht22")||type.equals("ds18b20")){
+                                Catalog.array(c,"nets").put(new JSONObject().put("id",name+"-wire").put("endpoints",new JSONArray().put(gpio).put(terminal)).put("pull","up").put("open_drain",new JSONArray().put(gpio)));
+                            }else Catalog.array(c,"connections").put(new JSONArray().put(gpio).put(terminal));
                         }
                     }else{
                         JSONObject conn=connField.value();
@@ -573,7 +582,7 @@ public final class MainActivity extends Activity {
         String id=deviceIds[i],type="";
         for(JSONObject item:Catalog.devices(activeCircuit))if(id.equals(item.optString("id"))){type=Catalog.type(item);break;}
         JSONObject state=componentState(id);preview.show(type,state);
-        if(state!=null)try{JSONObject details=new JSONObject(state.toString());if("ssd1306".equals(type))details.remove("pixels");deviceState.setText(pretty(details));}
+        if(state!=null)try{JSONObject details=new JSONObject(state.toString());if("ssd1306".equals(type)||"st7789".equals(type)||"ili9341".equals(type))details.remove("pixels");deviceState.setText(pretty(details));}
         catch(JSONException ignored){}else deviceState.setText("No state");
     }
     private void runtimeParameter(JSONObject item){
@@ -683,6 +692,44 @@ public final class MainActivity extends Activity {
                 TextView text=label(message);text.setTypeface(Typeface.MONOSPACE);text.setTextIsSelectable(true);
                 new AlertDialog.Builder(this).setTitle(request.optString("op")).setView(scroll(text)).setPositiveButton("Close",null).show();
             }catch(Exception e){notice(e.getMessage());}
+        });
+    }
+    private void radioSetupDialog(){
+        String[] options={"Configure virtual Wi-Fi access point","Choose BLE application ELF","Enable full BLE controller (ESP32-C3)","Clear radio configuration"};
+        new AlertDialog.Builder(this).setTitle("Virtual radio").setItems(options,(d,i)->{
+            if(i==0)wifiDialog(false);
+            else if(i==1)pick(PICK_BLE_ELF,"*/*");
+            else if(i==2){if(!"esp32-c3".equals(chip.getSelectedItem().toString())){notice("Full BLE controller requires ESP32-C3");return;}fullBle=true;bleElf=null;notice("Full BLE controller selected");}
+            else{wifiConfig=null;bleElf=null;fullBle=false;notice("Virtual radio configuration cleared");}
+        }).setNegativeButton("Close",null).show();
+    }
+    private void wifiDialog(boolean active){
+        LinearLayout form=vertical();form.setPadding(dp(16),0,dp(16),0);
+        EditText ssid=field("SSID","Pinarium",false),channel=field("Channel","6",false),pass=field("Passphrase (optional)","",false);
+        channel.setInputType(InputType.TYPE_CLASS_NUMBER);pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(label("SSID"));form.addView(ssid);form.addView(label("Channel (1–13)"));form.addView(channel);form.addView(label("WPA2 passphrase"));form.addView(pass);
+        new AlertDialog.Builder(this).setTitle("Isolated virtual access point").setView(form).setPositiveButton("Apply",(d,w)->{
+            try{
+                String name=ssid.getText().toString(),password=pass.getText().toString();int ch=Integer.parseInt(channel.getText().toString());
+                if(name.isEmpty()||name.getBytes(StandardCharsets.UTF_8).length>32||ch<1||ch>13||(!password.isEmpty()&&(password.getBytes(StandardCharsets.UTF_8).length<8||password.getBytes(StandardCharsets.UTF_8).length>63)))throw new IllegalArgumentException("Invalid access point settings");
+                JSONObject req=new JSONObject().put("op","wifi-ap").put("ssid",name).put("channel",ch);if(!password.isEmpty())req.put("passphrase",password);
+                if(active)radioRequest(req.toString());else{wifiConfig=req.toString();notice("Virtual AP configured: "+name);}
+            }catch(Exception e){notice(e.getMessage());}
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void radioMenu(){
+        new AlertDialog.Builder(this).setTitle("Virtual radio").setItems(new String[]{"Configure Wi-Fi AP","BLE status","BLE peer command","Read BLE logs"},(d,i)->{
+            if(i==0)wifiDialog(true);
+            else if(i==1)radioRequest("{\"op\":\"ble-status\"}");
+            else if(i==2)debugInput("Virtual BLE peer command","",value->radioRequest(new JSONObject().put("op","ble-command").put("command",value).toString()));
+            else radioRequest("{\"op\":\"ble-logs\"}");
+        }).setNegativeButton("Close",null).show();
+    }
+    private void radioRequest(String request){
+        worker.network(request,(value,error)->{
+            if(error!=null){notice(error);return;}
+            try{TextView text=label(pretty(new JSONObject(value)));text.setTypeface(Typeface.MONOSPACE);text.setTextIsSelectable(true);new AlertDialog.Builder(this).setTitle("Virtual radio").setView(scroll(text)).setPositiveButton("Close",null).show();}
+            catch(Exception e){notice(e.getMessage());}
         });
     }
     private void restoreDraft() {

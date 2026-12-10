@@ -13,51 +13,20 @@ final class Catalog {
         String[] keys(){return parameters.isEmpty()?new String[0]:parameters.split(" ");}
     }
     private static final Map<String,Entry> entries=new LinkedHashMap<>();
-    private static void digital(String n,String t,String d,String p){entries.put(n,new Entry(n,"",t,0,d,p));}
-    private static void peripheral(String n,String b,int a,String d,String p){entries.put(n,new Entry(n,b,"",a,d,p));}
-    static {
-        digital("led","IN","{}","");
-        digital("digital-io","IO","{\"drive\":\"high-z\"}","drive");
-        digital("button","OUT","{\"pressed\":false}","pressed");
-        digital("hc-sr04","TRIG ECHO","{\"distance_cm\":50}","distance_cm");
-        digital("sg90","PWM","{}","");
-        digital("tb6612fng","STBY AIN1 AIN2 PWMA BIN1 BIN2 PWMB","{}","");
-        digital("rgb-led","R G B","{\"common_anode\":false}","");
-        digital("relay","IN","{\"active_low\":false}","");
-        digital("active-buzzer","IN","{\"active_low\":false}","");
-        digital("passive-buzzer","IN","{}","");
-        digital("pir","OUT","{\"detected\":false}","detected");
-        digital("reed-switch","OUT","{\"closed\":false}","closed");
-        digital("limit-switch","OUT","{\"pressed\":false}","pressed");
-        digital("ir-obstacle","OUT","{\"detected\":false}","detected");
-        digital("rotary-encoder","A B SW","{\"phase\":0,\"pressed\":false}","phase pressed step");
-        digital("seven-segment","A B C D E F G DP","{\"common_anode\":false}","");
-        digital("74hc595","SER SRCLK RCLK OE_N SRCLR_N","{}","");
-        digital("a4988","STEP DIR ENABLE_N","{}","");
-        digital("hd44780","RS E D4 D5 D6 D7","{\"columns\":16,\"rows\":2}","");
-        peripheral("register-bank","i2c",0x48,"{\"registers\":{}}","registers");
-        peripheral("spi-exchange","spi",0,"{\"response\":[]}","response");
-        peripheral("uart-endpoint","uart",0,"{}","send");
-        peripheral("rmt-capture","rmt",0,"{}","");
-        peripheral("adc-source","adc",0,"{\"raw\":0}","raw");
-        peripheral("pwm-monitor","pwm",0,"{}","");
-        peripheral("tmp102","i2c",0x48,"{\"temperature_c\":25}","temperature_c");
-        peripheral("max30205","i2c",0x48,"{\"temperature_c\":25}","temperature_c");
-        peripheral("bmp180","i2c",0x77,"{\"temperature_c\":25,\"pressure_pa\":101325}","temperature_c pressure_pa");
-        peripheral("bmp280","i2c",0x76,"{\"raw_temperature\":519888,\"raw_pressure\":415148}","raw_temperature raw_pressure");
-        for(String n:new String[]{"aht20","aht21","sht21","htu21d","si7021"})
-            peripheral(n,"i2c",n.startsWith("aht")?0x38:0x40,"{\"temperature_c\":25,\"humidity_percent\":50}","temperature_c humidity_percent");
-        peripheral("tcs34725","i2c",0x29,"{\"rgbc\":[0,0,0,0]}","rgbc");
-        peripheral("adxl345","i2c",0x53,"{\"acceleration_g\":[0,0,1]}","acceleration_g");
-        for(String n:new String[]{"pcf8574","pcf8574a","mcp23008","mcp23017"})
-            peripheral(n,"i2c",n.equals("pcf8574a")?0x38:0x20,"{\"inputs\":65535}","inputs");
-        peripheral("ssd1306","i2c",0x3c,"{}","");
-        peripheral("24c02","i2c",0x50,"{\"data\":[]}","");
-        peripheral("ws2812","rmt",0,"{\"count\":8}","");
-        peripheral("max7219","spi",0,"{}","");
-        peripheral("potentiometer","adc",0,"{\"position\":0.5}","position");
-        peripheral("photoresistor","adc",0,"{\"light\":0.5}","light");
-        peripheral("uart-loopback","uart",0,"{}","");
+    static void load(JSONObject caps)throws JSONException{
+        Map<String,Entry> next=new LinkedHashMap<>();
+        JSONArray descriptors=caps.getJSONArray("model_catalog");
+        for(int i=0;i<descriptors.length();i++){
+            JSONObject d=descriptors.getJSONObject(i);
+            if(!d.has("defaults"))continue;
+            String name=d.getString("name"),bus=d.optString("bus");
+            StringBuilder terminals=new StringBuilder(),parameters=new StringBuilder();
+            JSONArray pins=d.optJSONArray("terminals"),runtime=d.optJSONArray("runtime");
+            if(pins!=null)for(int j=0;j<pins.length();j++){if(j>0)terminals.append(' ');terminals.append(pins.getString(j));}
+            if(runtime!=null)for(int j=0;j<runtime.length();j++){if(j>0)parameters.append(' ');parameters.append(runtime.getString(j));}
+            next.put(name,new Entry(name,bus,terminals.toString(),d.optInt("address"),d.getJSONObject("defaults").toString(),parameters.toString()));
+        }
+        entries.clear();entries.putAll(next);
     }
     static Entry get(String name){return entries.get(name);}
     static String[] names(JSONObject caps){
@@ -117,6 +86,12 @@ final class Catalog {
             String name=id+"."+terminal;
             String other=name.equals(p.optString(0))?p.optString(1):name.equals(p.optString(1))?p.optString(0):"";
             if(other.startsWith("esp32.GPIO"))return other.substring(10);
+        }
+        JSONArray nets=c.optJSONArray("nets");
+        if(nets!=null)for(int i=0;i<nets.length();i++){
+            JSONObject net=nets.optJSONObject(i);if(net==null)continue;JSONArray endpoints=net.optJSONArray("endpoints");if(endpoints==null)continue;
+            boolean matches=false;String pin="";for(int j=0;j<endpoints.length();j++){String end=endpoints.optString(j);if(end.equals(id+"."+terminal))matches=true;if(end.startsWith("esp32.GPIO"))pin=end.substring(10);}
+            if(matches)return pin;
         }return "";
     }
     static int first(JSONObject caps,String key,int fallback){
