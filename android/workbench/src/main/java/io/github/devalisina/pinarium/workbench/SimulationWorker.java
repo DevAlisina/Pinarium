@@ -10,6 +10,9 @@ import io.github.devalisina.pinarium.PinariumSession;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +39,7 @@ final class SimulationWorker {
     interface Listener {
         void update(String mode, String snapshot, String info, String uart, String events, String message);
     }
-    private static final long BUDGET = 25_000;
+    private long budget = 25_000;
     private static final int TAIL = 16_384;
     private final Context context;
     private final Listener listener;
@@ -50,6 +53,21 @@ final class SimulationWorker {
     private long lastReport, lastCycle;
     private volatile boolean closed;
     private String info = "";
+    private short[] pcmInput;
+    private int pcmOffset, pcmPort;
+    interface Result<T> { void accept(T value, String error); }
+    private <T> void deliver(Result<T> callback,T value,String error) {
+        ui.post(() -> { if (!closed) callback.accept(value,error); });
+    }
+    private interface Query<T> { T run() throws Exception; }
+    private <T> void query(Query<T> operation,Result<T> callback) {
+        if (closed) return;
+        worker.post(() -> {
+            if (closed) return;
+            try { deliver(callback,operation.run(),null); }
+            catch (Exception | LinkageError error) { deliver(callback,null,error.getMessage()==null?error.toString():error.getMessage()); }
+        });
+    }
     private final Runnable tick = this::tick;
 
     SimulationWorker(Context context, Listener listener) {
@@ -85,8 +103,16 @@ final class SimulationWorker {
             session.close();
             session = null;
         }
+        pcmInput=null; pcmOffset=0;
         mode = "idle";
     }
+    void inspect(String circuit, boolean useDraft, Result<String> callback) {
+        query(() -> {
+            if (!useDraft && session!=null) return session.capabilities();
+            try(PinariumSession probe=PinariumSession.create(circuit)) { return probe.capabilities(); }
+        },callback);
+    }
+    void setBudget(long value) { submit(() -> { if(value<1 || value>250000) throw new IllegalArgumentException("Budget must be 1–250000"); budget=value; }); }
     void start(String circuit, Source rom, List<Image> images) {
         submit(() -> {
             closeSession();
@@ -143,10 +169,22 @@ final class SimulationWorker {
         worker.post(tick);
     }); }
     void stop() { submit(() -> {
-        closeSession();
-        info = "";
-        report("Session closed");
+        if(session==null){report("");return;}
+        worker.removeCallbacks(tick);
+        session.stop(); mode="stopped";
+        report("Guest stopped; Reset to restart or Close to edit circuit");
     }); }
+    void closeGuest() { submit(() -> { closeSession(); info=""; report("Session closed"); }); }
+    void step(long steps) { submit(() -> {
+        if(!"paused".equals(mode)){report("Pause before stepping");return;}
+        session.resume();
+        pumpPcm();
+        PinariumSession.RunResult result=session.run(steps);
+        if(result==PinariumSession.RunResult.BUDGET_REACHED){session.pause();mode="paused";}
+        else mode=result==PinariumSession.RunResult.HALTED?"halted":"reset-requested";
+        report("Step result: "+result.name());
+    }); }
+    void clearLogs(){submit(()->{uart.setLength(0);events.setLength(0);report("");});}
     void setParameter(String id, String key, String value) {
         submit(() -> {
             if (session != null) {
@@ -156,20 +194,68 @@ final class SimulationWorker {
             report("Parameter updated");
         });
     }
-    void send(String value) {
+    void send(int port, byte[] bytes) {
         submit(() -> {
             if (session == null) { report(""); return; }
-            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
             int n;
-            try { n = session.sendUart(0, bytes); }
+            try { n = session.sendUart(port, bytes); }
             catch (RuntimeException error) { report(error.getMessage()); return; }
-            report("UART0 accepted " + n + "/" + bytes.length + " bytes");
+            report("UART"+port+" accepted " + n + "/" + bytes.length + " bytes");
         });
+    }
+    void queuePcm(int port, Uri uri, Result<String> callback) {
+        query(() -> {
+            if(session==null)throw new IllegalStateException("Start a session first");
+            org.json.JSONArray ports=new JSONObject(session.capabilities()).getJSONArray("i2s_ports");
+            boolean valid=false;for(int i=0;i<ports.length();i++)if(ports.getInt(i)==port)valid=true;
+            if(!valid)throw new IllegalArgumentException("Unsupported I2S port");
+            byte[] bytes=read(context,new Source(uri,null),4*1024*1024);
+            if(bytes.length%4!=0)throw new IOException("Stereo PCM must contain complete 4-byte frames");
+            short[] samples=new short[bytes.length/2];
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples);
+            pcmInput=samples;pcmOffset=0;pcmPort=port;
+            pumpPcm();
+            return "PCM queued; remaining frames: "+remainingPcm();
+        },callback);
+    }
+    void cancelPcm(){submit(()->{pcmInput=null;pcmOffset=0;report("Pending host PCM cleared");});}
+    private int remainingPcm(){return pcmInput==null?0:(pcmInput.length-pcmOffset)/2;}
+    private void pumpPcm(){
+        if(pcmInput==null)return;
+        int n=Math.min(4096,pcmInput.length-pcmOffset);
+        if(n==0){pcmInput=null;pcmOffset=0;return;}
+        short[] chunk=java.util.Arrays.copyOfRange(pcmInput,pcmOffset,pcmOffset+n);
+        int accepted=session.pushPcm(pcmPort,chunk);
+        pcmOffset+=accepted*2;
+        if(pcmOffset==pcmInput.length){pcmInput=null;pcmOffset=0;}
+    }
+    void audio(Result<PinariumSession.AudioSnapshot> callback){
+        query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.audioSnapshot();},callback);
+    }
+    void saveAudio(Uri uri, PinariumSession.AudioSnapshot capture, Result<String> callback){
+        query(()->{
+            byte[] bytes=capture.pcm();
+            if(capture.sampleRate<=0||bytes.length==0)throw new IOException("No captured PCM");
+            try(OutputStream out=context.getContentResolver().openOutputStream(uri,"wt")){
+                if(out==null)throw new IOException("Cannot open output");
+                writeWav(out,bytes,capture.sampleRate);
+            }
+            return "Captured PCM saved as WAV";
+        },callback);
+    }
+    static void writeWav(OutputStream out,byte[] bytes,int rate)throws IOException{
+        ByteBuffer header=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+        header.put(new byte[]{'R','I','F','F'}).putInt(36+bytes.length)
+              .put(new byte[]{'W','A','V','E','f','m','t',' '}).putInt(16)
+              .putShort((short)1).putShort((short)1).putInt(rate).putInt(rate*2)
+              .putShort((short)2).putShort((short)16).put(new byte[]{'d','a','t','a'}).putInt(bytes.length);
+        out.write(header.array());out.write(bytes);
     }
     private void tick() {
         if (closed || !"running".equals(mode)) return;
         try {
-            PinariumSession.RunResult result = session.run(BUDGET);
+            pumpPcm();
+            PinariumSession.RunResult result = session.run(budget);
             if (result != PinariumSession.RunResult.BUDGET_REACHED) {
                 mode = result == PinariumSession.RunResult.HALTED ? "halted" : "reset-requested";
                 report(result.name());
@@ -197,6 +283,7 @@ final class SimulationWorker {
                     ? (clock.cycles - lastCycle) * 1000.0 / clock.frequencyHz / (now - lastReport) : 0;
             info = String.format(java.util.Locale.ROOT, "%.3f s virtual · %.2fx real time · %d cycles",
                     clock.cycles / (double) clock.frequencyHz, speed, clock.cycles);
+            if(remainingPcm()>0)info+=" · PCM pending "+remainingPcm();
             lastCycle = clock.cycles;
             lastReport = now;
             snapshot = new JSONObject(session.snapshot()).toString(2);
