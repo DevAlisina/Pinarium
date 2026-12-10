@@ -1,7 +1,8 @@
-use crate::circuit::{Adapter, Circuit, SharedBoard};
+use crate::circuit::{Circuit, SharedBoard};
+use crate::backend::{Backend, Chip};
 use crate::{ComponentRegistry, DeviceRegistry};
 use crate::events::EventBatch;
-use esp_soc::{Stop,SocBus};
+use esp_soc::Stop;
 use serde::{Serialize};
 use serde_json::{json,Value};
 
@@ -13,7 +14,8 @@ pub enum RunState { BudgetReached, Halted, ResetRequested, Stopped(String) }
 pub enum SessionState { Configuring, Ready, Paused, Halted, ResetRequested, Stopped, Faulted }
 
 pub struct Session {
-    machine: esp32s3::Machine,
+    machine: Box<dyn Backend>,
+    chip: Chip,
     board: SharedBoard,
     state: SessionState,
     rom_loaded: bool,
@@ -26,13 +28,10 @@ impl Session {
         Self::new_with_registries(circuit,&ComponentRegistry::default(),&DeviceRegistry::default())
     }
     pub fn new_with_registries(circuit:Circuit,components:&ComponentRegistry,peripherals:&DeviceRegistry)->Result<Self,String>{
-        let board=circuit.instantiate_with(esp32s3::periph::CPU_HZ,components,peripherals)?;
-        let mut machine=esp32s3::machine([2,0,0,0,0,1]);
-        machine.bus.board=Box::new(Adapter(board.clone()));
-        machine.bus.attach_board_devices();
-        board.borrow().apply_adc(&mut machine.bus)?;
-        machine.console.capture=true;
-        Ok(Self {machine,board,state:SessionState::Configuring,rom_loaded:false,flash_written:false,
+        let chip=Chip::parse(&circuit.board)?;
+        let board=circuit.instantiate_with(chip.clock_hz(),components,peripherals)?;
+        let machine=chip.create(board.clone())?;
+        Ok(Self {machine,chip,board,state:SessionState::Configuring,rom_loaded:false,flash_written:false,
             component_models:components.names().into_iter().map(str::to_owned).collect(),
             peripheral_models:peripherals.names().into_iter().map(str::to_owned).collect()})
     }
@@ -61,7 +60,7 @@ impl Session {
     pub fn boot(&mut self)->Result<(),String>{
         self.require_configuring()?;
         if !self.rom_loaded || !self.flash_written {return Err("boot requires ROM and flash".into());}
-        self.machine.boot_rom(); self.set_state(SessionState::Ready); Ok(())
+        self.machine.boot(); self.set_state(SessionState::Ready); Ok(())
     }
     pub fn pause(&mut self)->Result<(),String>{
         if self.state!=SessionState::Ready {return Err("pause requires a ready session".into());}
@@ -78,9 +77,8 @@ impl Session {
     /// Reset the guest while retaining flash, external components and virtual time.
     pub fn reset(&mut self)->Result<u32,String>{
         if self.state==SessionState::Configuring || self.state==SessionState::Faulted {return Err("reset requires a booted, non-faulted session".into());}
-        if self.state!=SessionState::ResetRequested {self.machine.bus.request_reset(esp_periph::RST_SW_SYS);}
-        let cause=self.machine.reboot();
-        self.board.borrow().apply_adc(&mut self.machine.bus)?;
+        let cause=self.machine.reset(self.state==SessionState::ResetRequested);
+        self.machine.apply_adc(&self.board.borrow())?;
         self.set_state(SessionState::Ready); Ok(cause)
     }
     pub fn run(&mut self,budget:u64)->Result<RunState,String>{
@@ -91,8 +89,7 @@ impl Session {
             Stop::SwReset=>RunState::ResetRequested,
             other=>RunState::Stopped(format!("{other:?}")),
         };
-        self.machine.drain_console();
-        self.board.borrow_mut().synchronize(&self.machine.bus,self.cycle());
+        self.machine.synchronize(&mut self.board.borrow_mut());
         match &result {
             RunState::BudgetReached=>{},
             RunState::Halted=>self.set_state(SessionState::Halted),
@@ -106,52 +103,65 @@ impl Session {
     }
     pub fn configure(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
         if self.state==SessionState::Faulted {return Err("session is faulted".into());}
-        self.board.borrow_mut().synchronize(&self.machine.bus,self.cycle());
+        self.machine.synchronize(&mut self.board.borrow_mut());
         self.board.borrow_mut().configure(id,key,value)?;
-        self.board.borrow().apply_adc(&mut self.machine.bus)
+        self.machine.apply_adc(&self.board.borrow())
     }
     pub fn snapshot(&self)->Value{
         let mut snapshot=self.board.borrow().snapshot();
         snapshot["cycle"]=json!(self.cycle());
         snapshot["state"]=json!(self.state);
+        snapshot["board"]=json!(self.chip.name());
         snapshot
     }
     pub fn take_events(&mut self)->EventBatch { self.board.borrow_mut().take_events() }
-    pub fn cycle(&self)->u64{self.machine.bus.cycles}
-    pub fn clock_hz(&self)->u64{esp32s3::periph::CPU_HZ}
+    pub fn chip(&self)->Chip { self.chip }
+    pub fn cycle(&self)->u64 { self.machine.cycle() }
+    pub fn clock_hz(&self)->u64 { self.chip.clock_hz() }
     pub fn capabilities(&self)->Value {
-        json!({
-            "abi":1,"board":"esp32-s3","clock_hz":self.clock_hz(),
-            "gpio_pins":(0u8..=48).filter(|p| !(22..=25).contains(p)).collect::<Vec<_>>(),
-            "adc_pins":(1u8..=20).collect::<Vec<_>>(),
-            "i2c_buses":[0,1],"spi_hosts":[2,3],"uart_ports":[0,1,2],"i2s_ports":[0,1],
-            "component_models":self.component_models,"peripheral_models":self.peripheral_models,
-            "pwm":"sampled-frequency-duty","rmt":"decoded-transmit-bits",
-            "event_capacity":1024,"flash_bytes":self.machine.flash_len()
-        })
+        let mut caps=self.chip.capabilities();
+        caps["abi"]=json!(1);
+        caps["supported_boards"]=json!(Chip::ALL.map(Chip::name));
+        caps["component_models"]=json!(self.component_models);
+        caps["peripheral_models"]=json!(self.peripheral_models);
+        caps["event_capacity"]=json!(1024);
+        caps["flash_bytes"]=json!(self.machine.flash_len());
+        caps
     }
-    pub fn take_uart(&mut self)->Vec<u8>{
-        self.machine.drain_console(); std::mem::take(&mut self.machine.console.uart0)
-    }
+    pub fn take_uart(&mut self)->Vec<u8>{ self.machine.take_uart() }
     pub fn send_uart(&mut self,port:usize,data:&[u8])->Result<usize,String>{
-        if port>2 || self.state==SessionState::Configuring || self.state==SessionState::Faulted {return Err("invalid UART port or session state".into());}
-        let n=data.len().min(self.machine.bus.uart_input_room(port));
-        self.machine.bus.uart_input(port,&data[..n]); Ok(n)
+        if port>u8::MAX as usize || !self.chip.uart_ports().contains(&(port as u8)) || self.state==SessionState::Configuring || self.state==SessionState::Faulted {return Err("invalid UART port or session state".into());}
+        Ok(self.machine.send_uart(port,data))
     }
     pub fn push_pcm(&mut self,port:usize,frames:&[[i16;2]])->Result<usize,String>{
         if self.state==SessionState::Faulted {return Err("session is faulted".into());}
-        let input=self.machine.bus.i2s_input(port).ok_or("invalid I2S controller")?;
-        Ok(input.push(frames))
+        if port>u8::MAX as usize || !self.chip.i2s_ports().contains(&(port as u8)) {return Err("invalid I2S controller".into());}
+        self.machine.push_pcm(port,frames)
     }
     pub fn audio(&self)->(&[i16],u32,u64) {
-        let (samples,rate)=self.machine.bus.audio();
-        (samples,rate,self.machine.bus.audio_frames())
+        self.machine.audio()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_backend_creates_and_reports_its_capabilities() {
+        for chip in Chip::ALL {
+            let pin=if chip==Chip::Esp32 {32} else {1};
+            let circuit=json!({"board":chip.name(),"components":[],"connections":[],"peripherals":[{"id":"adc","connection":{"type":"adc","pin":pin}}]});
+            let mut s=Session::new(Circuit::from_json(&circuit.to_string()).unwrap()).unwrap();
+            assert_eq!(s.chip(),chip);
+            assert_eq!(s.clock_hz(),chip.clock_hz());
+            assert_eq!(s.capabilities()["board"],chip.name());
+            assert_eq!(s.capabilities()["flash_bytes"],8<<20);
+            assert_eq!(s.snapshot()["board"],chip.name());
+            s.configure("adc","raw",json!(1234)).unwrap();
+            assert_eq!(s.snapshot()["peripherals"]["adc"]["raw"],1234);
+            assert!(s.run(1).is_err());
+        }
+    }
     #[test]
     fn configuration_and_invalid_lifecycle_calls() {
         let circuit=Circuit::from_json(r#"{"board":"esp32-s3","components":[],"connections":[],"peripherals":[{"id":"adc","connection":{"type":"adc","pin":1}}]}"#).unwrap();

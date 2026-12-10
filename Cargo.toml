@@ -7,6 +7,9 @@ edition = "2021"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+esp32 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
+esp32c3 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
+esp32c6 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp32s3 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp-soc = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp-periph = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }

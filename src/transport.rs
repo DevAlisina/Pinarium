@@ -1,5 +1,6 @@
 //! Routed peripheral endpoints and host-extensible device models.
 use crate::events::SharedEvents;
+use crate::backend::Chip;
 use esp_periph::i2c::I2cDevice;
 use esp_soc::{board::SpiPins, uart::{UartInput, UartRoute}, SocBus};
 use serde::Deserialize;
@@ -45,6 +46,8 @@ pub trait PeripheralModel {
     fn sample_pwm(&mut self, _signal: Option<(f64, u32)>) {}
     fn guest_reset(&mut self) {}
     fn uses_clock(&self) -> bool { false }
+    /// Called once before a model is attached to the guest.
+    fn set_clock_hz(&mut self, _hz: u64) {}
     fn advance_to(&mut self, _cycle: u64) {}
 }
 
@@ -226,8 +229,6 @@ impl I2cDevice for I2cAdapter {
     }
 }
 
-pub(crate) fn valid_gpio(pin: u8) -> bool { pin <= 48 && !(22..=25).contains(&pin) }
-
 pub(crate) struct Transport {
     endpoints: BTreeMap<String, SharedEndpoint>,
     clocked: Vec<SharedEndpoint>,
@@ -236,7 +237,7 @@ pub(crate) struct Transport {
     hz: u64,
 }
 impl Transport {
-    pub fn new(configs: Vec<PeripheralConfig>, registry: &DeviceRegistry, mut ids: BTreeSet<String>, digital: BTreeSet<u8>, events: SharedEvents, hz: u64) -> Result<Self,String> {
+    pub fn new(configs: Vec<PeripheralConfig>, registry: &DeviceRegistry, mut ids: BTreeSet<String>, digital: BTreeSet<u8>, events: SharedEvents, hz: u64, chip: Chip) -> Result<Self,String> {
         let mut endpoints = BTreeMap::new();
         let mut claims: BTreeMap<u8,String> = digital.into_iter().map(|p|(p,"digital".into())).collect();
         let mut addresses = BTreeSet::new();
@@ -246,7 +247,7 @@ impl Transport {
                 return Err(format!("invalid or duplicate peripheral ID {}",config.id));
             }
             let mut claim = |pin: u8, role: String| -> Result<(),String> {
-                if !valid_gpio(pin) { return Err(format!("invalid GPIO{pin}")); }
+                if !chip.valid_gpio(pin) { return Err(format!("invalid GPIO{pin} on {}",chip.name())); }
                 if let Some(existing) = claims.get(&pin) {
                     if existing != &role { return Err(format!("GPIO{pin} is already assigned to {existing}")); }
                 } else { claims.insert(pin,role); }
@@ -254,28 +255,29 @@ impl Transport {
             };
             match &config.connection {
                 Connection::I2c { bus,address,sda,scl } => {
-                    if *bus > 1 || !(8..=119).contains(address) || sda == scl ||
+                    if !chip.i2c_buses().contains(bus) || !chip.output_gpio(*sda) || !chip.output_gpio(*scl) || !(8..=119).contains(address) || sda == scl ||
                         !addresses.insert((*bus,*address,*sda,*scl)) { return Err("invalid or duplicate I2C endpoint".into()); }
                     claim(*sda,format!("i2c{bus}:sda"))?; claim(*scl,format!("i2c{bus}:scl"))?;
                 }
                 Connection::Spi { host,sclk,mosi,miso,cs } => {
-                    if !matches!(*host,2|3) || !spi_selects.insert((*host,*cs)) { return Err("invalid or duplicate SPI endpoint".into()); }
+                    if !chip.spi_hosts().contains(host) || ![*sclk,*mosi,*cs].iter().all(|&p|chip.output_gpio(p)) || !spi_selects.insert((*host,*cs)) { return Err("invalid or duplicate SPI endpoint".into()); }
                     claim(*sclk,format!("spi{host}:sclk"))?; claim(*mosi,format!("spi{host}:mosi"))?;
                     if let Some(p) = miso { claim(*p,format!("spi{host}:miso"))?; }
                     claim(*cs,format!("{}:cs",config.id))?;
                 }
                 Connection::Uart { tx,rx,baud } => {
-                    if *baud == 0 || *baud > 5_000_000 { return Err("invalid UART baud".into()); }
+                    if !chip.output_gpio(*tx) || *baud == 0 || *baud > 5_000_000 { return Err("invalid UART baud".into()); }
                     claim(*tx,format!("{}:tx",config.id))?; claim(*rx,format!("{}:rx",config.id))?;
                 }
-                Connection::Rmt { pin } => claim(*pin,config.id.clone())?,
+                Connection::Rmt { pin } => { if !chip.output_gpio(*pin){return Err("RMT requires an output-capable GPIO".into())} claim(*pin,config.id.clone())?; },
                 Connection::Adc { pin } => {
-                    if !(1..=20).contains(pin) { return Err("ADC pin must be GPIO1..20".into()); }
+                    if !chip.adc_gpio(*pin) { return Err(format!("GPIO{pin} has no ADC on {}",chip.name())); }
                     claim(*pin,config.id.clone())?;
                 }
-                Connection::Pwm { pin } => claim(*pin,config.id.clone())?,
+                Connection::Pwm { pin } => { if !chip.output_gpio(*pin){return Err("PWM requires an output-capable GPIO".into())} claim(*pin,config.id.clone())?; },
             }
-            let model = registry.create(&config.connection,config.model)?;
+            let mut model = registry.create(&config.connection,config.model)?;
+            model.set_clock_hz(hz);
             endpoints.insert(config.id,Rc::new(RefCell::new(Endpoint {
                 connection:config.connection,model,uart_next:0,last_adc:None,last_pwm:None
             })));
@@ -408,7 +410,7 @@ mod tests {
     use super::*;
     use crate::events::EventQueue;
     fn transport(config:&str)->Transport {
-        Transport::new(serde_json::from_str(config).unwrap(),&DeviceRegistry::default(),BTreeSet::new(),BTreeSet::new(),Rc::new(RefCell::new(EventQueue::default())),1_000_000).unwrap()
+        Transport::new(serde_json::from_str(config).unwrap(),&DeviceRegistry::default(),BTreeSet::new(),BTreeSet::new(),Rc::new(RefCell::new(EventQueue::default())),1_000_000,Chip::Esp32S3).unwrap()
     }
     #[test]
     fn register_read_and_write_survive_adapter_reattachment() {
@@ -434,8 +436,19 @@ mod tests {
         t.rmt_frame(21,&[true,false]); assert_eq!(t.snapshot()["rmt"]["frames"],1);
     }
     #[test]
+    fn rejects_unsupported_peripherals_by_chip() {
+        for config in [
+            r#"[{"id":"i2c","connection":{"type":"i2c","bus":1,"address":72,"sda":8,"scl":9}}]"#,
+            r#"[{"id":"spi","connection":{"type":"spi","host":3,"sclk":10,"mosi":11,"cs":13}}]"#,
+            r#"[{"id":"adc","connection":{"type":"adc","pin":6}}]"#
+        ] {
+            let configs=serde_json::from_str(config).unwrap();
+            assert!(Transport::new(configs,&DeviceRegistry::default(),BTreeSet::new(),BTreeSet::new(),Rc::new(RefCell::new(EventQueue::default())),160_000_000,Chip::Esp32C3).is_err());
+        }
+    }
+    #[test]
     fn rejects_conflicting_pins() {
         let configs=serde_json::from_str(r#"[{"id":"rmt","connection":{"type":"rmt","pin":4}}]"#).unwrap();
-        assert!(Transport::new(configs,&DeviceRegistry::default(),BTreeSet::new(),BTreeSet::from([4]),Rc::new(RefCell::new(EventQueue::default())),1_000_000).is_err());
+        assert!(Transport::new(configs,&DeviceRegistry::default(),BTreeSet::new(),BTreeSet::from([4]),Rc::new(RefCell::new(EventQueue::default())),1_000_000,Chip::Esp32S3).is_err());
     }
 }

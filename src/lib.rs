@@ -1,3 +1,4 @@
+pub mod backend;
 pub mod circuit;
 pub mod components;
 pub mod session;
@@ -10,3 +11,4 @@ pub use circuit::Circuit;
 pub use session::{Session, RunState, SessionState};
 pub use components::ComponentRegistry;
 pub use transport::DeviceRegistry;
+pub use backend::Chip;

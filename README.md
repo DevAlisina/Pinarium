@@ -4,10 +4,11 @@ An embeddable simulation library for embedded systems, combining microcontroller
 
 ## Architecture
 
-Pinarium provides a platform-independent Rust library and C ABI. The ESP32-S3 backend uses [esp32sim](https://github.com/mikroverk/esp32sim).
+Pinarium provides a platform-independent Rust library and C ABI. The ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 backends use [esp32sim](https://github.com/mikroverk/esp32sim).
 
 | Layer | Responsibility |
 | --- | --- |
+| Backend | Chip profiles, emulator dispatch and peripheral access |
 | Session | Firmware loading, lifecycle, execution budgets, clock and console |
 | Circuit | Component instances, terminals, connections, signal routing and scheduled transitions |
 | Components | Digital component models and registration |
@@ -23,7 +24,7 @@ cargo build --release
 cargo test
 ```
 
-See [native library usage](docs/usage.md), [C API](include/pinarium.h), and [example circuits](examples/).
+See [supported targets](docs/targets.md), [native library usage](docs/usage.md), [C API](include/pinarium.h), and [example circuits](examples/).
 
 ## Android
 

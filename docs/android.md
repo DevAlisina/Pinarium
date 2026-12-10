@@ -34,7 +34,7 @@ try (PinariumSession session = PinariumSession.create(circuitJson)) {
 }
 ```
 
-Flash offsets must match the firmware's generated flash layout. The ROM ELF and firmware are application inputs. Native failures throw `PinariumException`. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup.
+Flash offsets must match the firmware's generated flash layout. The circuit's board field selects the microcontroller; see [supported targets](targets.md) for ROM names and bootloader offsets. The capabilities JSON reports the selected board and available interfaces. The ROM ELF and firmware are application inputs. Native failures throw `PinariumException`. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup.
 
 | API | Purpose |
 | --- | --- |

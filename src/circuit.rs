@@ -3,7 +3,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use esp_soc::{board::{BoardEdge,SpiPins}, BoardModel, pins::PinRoutes, uart::{UartRoute,UartInput}, SocBus};
 use crate::components::{Component, ComponentRegistry, Direction};
-use crate::transport::{DeviceRegistry, PeripheralConfig, Transport, valid_gpio};
+use crate::transport::{DeviceRegistry, PeripheralConfig, Transport};
+use crate::backend::Chip;
 use crate::events::{EventQueue, SharedEvents, EventBatch};
 
 #[derive(Deserialize)]
@@ -42,10 +43,9 @@ pub(crate) struct VirtualBoard {
     pwm: BTreeMap<u8, Option<(f64,u32)>>,
 }
 
-fn gpio(endpoint: &str) -> Option<u8> {
+fn gpio(endpoint: &str, chip: Chip) -> Option<u8> {
     let pin = endpoint.strip_prefix("esp32.GPIO")?.parse::<u8>().ok()?;
-    // ESP32-S3 omits GPIO22 through GPIO25.
-    valid_gpio(pin).then_some(pin)
+    chip.valid_gpio(pin).then_some(pin)
 }
 
 impl Circuit {
@@ -57,7 +57,7 @@ impl Circuit {
         self.instantiate_with(hz,&ComponentRegistry::default(),&DeviceRegistry::default())
     }
     pub(crate) fn instantiate_with(self, hz: u64, registry:&ComponentRegistry, peripheral_registry:&DeviceRegistry) -> Result<SharedBoard, String> {
-        if self.board != "esp32-s3" { return Err("unsupported board".into()); }
+        let chip=Chip::parse(&self.board)?;
         let mut devices = BTreeMap::new();
         for spec in self.components {
             if spec.id.is_empty() || spec.id.contains('.') || spec.id == "esp32" {
@@ -70,13 +70,14 @@ impl Circuit {
         let mut driven_pins = BTreeSet::new();
         let mut observed = BTreeMap::new();
         for pair in self.connections {
-            let (pin, terminal) = if let Some(p) = gpio(&pair[0]) { (p,&pair[1]) }
-                else if let Some(p) = gpio(&pair[1]) { (p,&pair[0]) }
-                else { return Err("connection must contain a valid ESP32-S3 GPIO".into()); };
+            let (pin, terminal) = if let Some(p) = gpio(&pair[0],chip) { (p,&pair[1]) }
+                else if let Some(p) = gpio(&pair[1],chip) { (p,&pair[0]) }
+                else { return Err(format!("connection must contain a valid {} GPIO",chip.name())); };
             let (id, name) = terminal.split_once('.').ok_or("invalid terminal")?;
             let instance = devices.get_mut(id).ok_or_else(||format!("unknown component {id}"))?;
             let direction = instance.model.terminals().iter().find(|p|p.0==name)
                 .map(|p|p.1).ok_or_else(||format!("unknown terminal {terminal}"))?;
+            if direction==Direction::Input && !chip.output_gpio(pin) {return Err(format!("GPIO{pin} is input-only on {}",chip.name()));}
             if instance.pins.insert(name.into(),pin).is_some() { return Err(format!("duplicate connection {terminal}")); }
             match direction {
                 Direction::Input => { observed.insert(pin,None); }
@@ -97,8 +98,8 @@ impl Circuit {
         }
         let events=Rc::new(RefCell::new(EventQueue::default()));
         let ids=devices.keys().cloned().collect();
-        let pins=observed.keys().chain(driven.keys()).copied().collect();
-        let transport=Transport::new(self.peripherals,peripheral_registry,ids,pins,events.clone(),hz)?;
+        let pins=observed.keys().chain(driven_pins.iter()).copied().collect();
+        let transport=Transport::new(self.peripherals,peripheral_registry,ids,pins,events.clone(),hz,chip)?;
         Ok(Rc::new(RefCell::new(VirtualBoard { hz, now:0, devices, observed, driven, pending:BTreeMap::new(), ready:Vec::new(),events,transport,pwm:BTreeMap::new() })))
     }
 }
@@ -236,6 +237,14 @@ mod tests {
         a.advance_to(209); assert!(a.take_edges().is_empty());
         a.advance_to(210); assert_eq!(a.take_edges(),vec![BoardEdge{cycle:210,pin:5,level:true}]);
         a.advance_to(3125); assert_eq!(a.take_edges(),vec![BoardEdge{cycle:3125,pin:5,level:false}]);
+    }
+    #[test]
+    fn chip_specific_pin_validation() {
+        let led=|board:&str,pin:u8|json!({"board":board,"components":[{"id":"led","model":{"type":"led"}}],"connections":[[format!("esp32.GPIO{pin}"),"led.IN"]]}).to_string();
+        assert!(Circuit::from_json(&led("esp32",34)).unwrap().instantiate(1_000_000).is_err());
+        assert!(Circuit::from_json(&led("esp32-c3",22)).unwrap().instantiate(1_000_000).is_err());
+        assert!(Circuit::from_json(&led("esp32-c6",22)).unwrap().instantiate(1_000_000).is_ok());
+        assert!(Circuit::from_json(&led("esp32-s3",46)).unwrap().instantiate(1_000_000).is_err());
     }
     #[test]
     fn rejects_duplicate_driver_and_invalid_pin() {

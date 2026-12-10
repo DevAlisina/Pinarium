@@ -1,0 +1,214 @@
+//! Chip profiles and the emulator dispatch boundary.
+use crate::circuit::{Adapter, SharedBoard, VirtualBoard};
+use esp_soc::{Machine, Soc, SocBus, Stop};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+/// Target microcontroller selected by the circuit's board field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Chip {
+    Esp32,
+    #[serde(rename = "esp32-s3")]
+    Esp32S3,
+    #[serde(rename = "esp32-c3")]
+    Esp32C3,
+    #[serde(rename = "esp32-c6")]
+    Esp32C6,
+}
+
+impl Chip {
+    pub const ALL: [Self; 4] = [Self::Esp32, Self::Esp32S3, Self::Esp32C3, Self::Esp32C6];
+
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "esp32" => Ok(Self::Esp32),
+            "esp32-s3" => Ok(Self::Esp32S3),
+            "esp32-c3" => Ok(Self::Esp32C3),
+            "esp32-c6" => Ok(Self::Esp32C6),
+            _ => Err(format!("unsupported board {name}")),
+        }
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Esp32 => "esp32",
+            Self::Esp32S3 => "esp32-s3",
+            Self::Esp32C3 => "esp32-c3",
+            Self::Esp32C6 => "esp32-c6",
+        }
+    }
+    pub const fn clock_hz(self) -> u64 {
+        match self {
+            Self::Esp32 => esp32::periph::CPU_HZ,
+            Self::Esp32S3 => esp32s3::periph::CPU_HZ,
+            Self::Esp32C3 => esp32c3::periph::CPU_HZ,
+            Self::Esp32C6 => esp32c6::periph::CPU_HZ,
+        }
+    }
+    pub const fn architecture(self) -> &'static str {
+        match self { Self::Esp32 | Self::Esp32S3 => "xtensa", _ => "risc-v" }
+    }
+    pub const fn cores(self) -> u8 {
+        match self { Self::Esp32 | Self::Esp32S3 => 2, _ => 1 }
+    }
+    pub const fn rom_elf(self) -> &'static str {
+        match self {
+            Self::Esp32 => "esp32_rev300_rom.elf",
+            Self::Esp32S3 => "esp32s3_rev0_rom.elf",
+            Self::Esp32C3 => "esp32c3_rev3_rom.elf",
+            Self::Esp32C6 => "esp32c6_rev0_rom.elf",
+        }
+    }
+    pub const fn bootloader_offset(self) -> usize {
+        match self { Self::Esp32 => 0x1000, _ => 0 }
+    }
+    pub fn valid_gpio(self, pin: u8) -> bool {
+        match self {
+            Self::Esp32 => pin <= 39 && !matches!(pin, 20 | 24 | 28..=31),
+            Self::Esp32S3 => pin <= 48 && !(22..=25).contains(&pin),
+            Self::Esp32C3 => pin <= 21,
+            Self::Esp32C6 => pin <= 30,
+        }
+    }
+    pub fn output_gpio(self, pin: u8) -> bool {
+        self.valid_gpio(pin) && match self {
+            Self::Esp32 => pin < 34,
+            Self::Esp32S3 => pin != 46,
+            _ => true,
+        }
+    }
+    pub fn adc_gpio(self, pin: u8) -> bool {
+        match self {
+            Self::Esp32 => matches!(pin, 0 | 2 | 4 | 12..=15 | 25..=27 | 32..=39),
+            Self::Esp32S3 => (1..=20).contains(&pin),
+            Self::Esp32C3 => pin <= 5,
+            Self::Esp32C6 => pin <= 6,
+        }
+    }
+    pub const fn i2c_buses(self) -> &'static [u8] {
+        match self { Self::Esp32 | Self::Esp32S3 => &[0,1], _ => &[0] }
+    }
+    pub const fn spi_hosts(self) -> &'static [u8] {
+        match self { Self::Esp32 | Self::Esp32S3 => &[2,3], _ => &[2] }
+    }
+    pub const fn uart_ports(self) -> &'static [u8] {
+        match self { Self::Esp32 | Self::Esp32S3 => &[0,1,2], _ => &[0,1] }
+    }
+    pub const fn i2s_ports(self) -> &'static [u8] {
+        match self { Self::Esp32 | Self::Esp32S3 => &[0,1], _ => &[0] }
+    }
+    pub const fn audio_capture(self) -> bool { matches!(self, Self::Esp32S3) }
+
+    /// Host-visible interfaces provided by the pinned emulator backend.
+    pub fn capabilities(self) -> Value {
+        json!({
+            "board": self.name(), "architecture": self.architecture(), "cores": self.cores(),
+            "clock_hz": self.clock_hz(), "rom_elf": self.rom_elf(),
+            "bootloader_offset": self.bootloader_offset(),
+            "gpio_pins": (0..=48).filter(|&p| self.valid_gpio(p)).collect::<Vec<u8>>(),
+            "gpio_output_pins": (0..=48).filter(|&p| self.output_gpio(p)).collect::<Vec<u8>>(),
+            "adc_pins": (0..=48).filter(|&p| self.adc_gpio(p)).collect::<Vec<u8>>(),
+            "i2c_buses": self.i2c_buses(), "spi_hosts": self.spi_hosts(),
+            "uart_ports": self.uart_ports(), "i2s_ports": self.i2s_ports(),
+            "audio_capture": self.audio_capture(),
+            "pwm": "sampled-frequency-duty", "rmt": "decoded-transmit-bits"
+        })
+    }
+
+    pub(crate) fn create(self, board: SharedBoard) -> Result<Box<dyn Backend>, String> {
+        const MAC: [u8; 6] = [2,0,0,0,0,1];
+        const FLASH: usize = 8 << 20;
+        macro_rules! attach {
+            ($machine:expr) => {{
+                let mut machine = $machine;
+                machine.bus.board = Box::new(Adapter(board.clone()));
+                machine.bus.attach_board_devices();
+                board.borrow().apply_adc(&mut machine.bus)?;
+                machine.console.capture = true;
+                Ok(Box::new(machine) as Box<dyn Backend>)
+            }};
+        }
+        match self {
+            Self::Esp32 => attach!(esp32::machine(MAC, FLASH)),
+            Self::Esp32S3 => attach!(esp32s3::machine(MAC)),
+            Self::Esp32C3 => attach!(esp32c3::machine(MAC, FLASH)),
+            Self::Esp32C6 => attach!(esp32c6::machine(MAC, FLASH)),
+        }
+    }
+}
+
+/// The session delegates firmware, execution and peripheral access through this boundary.
+/// CPU dispatch remains inside the native, monomorphized emulator implementation.
+pub(crate) trait Backend {
+    fn load_rom(&mut self, data: &[u8]) -> Result<(), String>;
+    fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String>;
+    fn flash_len(&self) -> usize;
+    fn boot(&mut self);
+    fn run(&mut self, budget: u64) -> Stop;
+    fn reset(&mut self, requested: bool) -> u32;
+    fn cycle(&self) -> u64;
+    fn synchronize(&self, board: &mut VirtualBoard);
+    fn apply_adc(&mut self, board: &VirtualBoard) -> Result<(), String>;
+    fn take_uart(&mut self) -> Vec<u8>;
+    fn send_uart(&mut self, port: usize, data: &[u8]) -> usize;
+    fn push_pcm(&mut self, port: usize, frames: &[[i16;2]]) -> Result<usize,String>;
+    fn audio(&self) -> (&[i16],u32,u64);
+}
+
+impl<S: Soc> Backend for Machine<S> {
+    fn load_rom(&mut self, data: &[u8]) -> Result<(), String> { Machine::load_rom(self,data) }
+    fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> { Machine::write_flash(self,offset,data) }
+    fn flash_len(&self) -> usize { Machine::flash_len(self) }
+    fn boot(&mut self) { self.boot_rom(); }
+    fn run(&mut self, budget: u64) -> Stop {
+        let result=Machine::run(self,budget);
+        self.drain_console();
+        result
+    }
+    fn reset(&mut self, requested: bool) -> u32 {
+        if !requested { self.bus.request_reset(esp_periph::RST_SW_SYS); }
+        self.reboot()
+    }
+    fn cycle(&self) -> u64 { self.bus.cycles() }
+    fn synchronize(&self, board: &mut VirtualBoard) {
+        board.synchronize(&self.bus,self.bus.cycles());
+    }
+    fn apply_adc(&mut self, board: &VirtualBoard) -> Result<(), String> {
+        board.apply_adc(&mut self.bus)
+    }
+    fn take_uart(&mut self) -> Vec<u8> {
+        self.drain_console();
+        std::mem::take(&mut self.console.uart0)
+    }
+    fn send_uart(&mut self, port: usize, data: &[u8]) -> usize {
+        let n=data.len().min(self.bus.uart_input_room(port));
+        self.bus.uart_input(port,&data[..n]); n
+    }
+    fn push_pcm(&mut self, port: usize, frames: &[[i16;2]]) -> Result<usize,String> {
+        let input=self.bus.i2s_input(port).ok_or("invalid I2S controller")?;
+        Ok(input.push(frames))
+    }
+    fn audio(&self) -> (&[i16],u32,u64) {
+        let (samples,rate)=self.bus.audio();
+        (samples,rate,self.bus.audio_frames())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profiles_reflect_chip_pin_and_controller_limits() {
+        assert!(Chip::Esp32.valid_gpio(39));
+        assert!(!Chip::Esp32.output_gpio(39));
+        assert!(Chip::Esp32.adc_gpio(39));
+        assert!(!Chip::Esp32S3.valid_gpio(23));
+        assert!(!Chip::Esp32S3.output_gpio(46));
+        assert!(!Chip::Esp32C3.valid_gpio(22));
+        assert!(Chip::Esp32C6.valid_gpio(30));
+        assert!(!Chip::Esp32C6.adc_gpio(7));
+        assert_eq!(Chip::Esp32C3.spi_hosts(), &[2]);
+        assert_eq!(Chip::Esp32.bootloader_offset(),0x1000);
+        for chip in Chip::ALL { assert_eq!(Chip::parse(chip.name()).unwrap(),chip); }
+    }
+}

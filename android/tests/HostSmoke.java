@@ -40,6 +40,14 @@ public final class HostSmoke {
         }
         session.close();
         expect(IllegalStateException.class, session::snapshot);
+        for (String board : new String[] {"esp32", "esp32-s3", "esp32-c3", "esp32-c6"}) {
+            try (PinariumSession s = PinariumSession.create(
+                    "{\"board\":\"" + board + "\",\"components\":[],\"connections\":[]}")) {
+                require(s.snapshot().contains("\"board\":\"" + board + "\""), "Selected backend " + board);
+                long hz = board.equals("esp32") || board.equals("esp32-s3") ? 240_000_000L : 160_000_000L;
+                require(s.clock().frequencyHz == hz, "Reference clock " + board);
+            }
+        }
         System.out.println("Pinarium JNI smoke test passed");
     }
 }

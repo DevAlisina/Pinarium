@@ -1,6 +1,6 @@
 # Standard component catalog
 
-Models are selected by the `type` field in a component or peripheral model object. The GPIO terminals are MCU-facing names. All digital models operate on ideal signals; actuator state describes control signals rather than mechanical or electrical dynamics.
+Models are selected by the `type` field in a component or peripheral model object. The GPIO terminals are MCU-facing names. The selected [chip profile](targets.md) determines available pins and controller indices. All digital models operate on ideal signals; actuator state describes control signals rather than mechanical or electrical dynamics.
 
 ## Digital components
 

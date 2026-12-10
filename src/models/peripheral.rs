@@ -107,7 +107,7 @@ impl Accelerometer{
     fn new(acceleration:[f64;3])->Result<Self,String>{
         for n in acceleration{finite(n,-16.0,16.0)?;}
         let motion=Arc::new(ImuMotion::default());
-        let mut device=AccelDevice::new(motion.clone(),esp32s3::periph::CPU_HZ);
+        let mut device=AccelDevice::new(motion.clone(),1_000_000_000);
         device.set_acceleration(acceleration);
         Ok(Self{device,motion,acceleration})
     }
@@ -121,6 +121,7 @@ impl PeripheralModel for Accelerometer{
         self.device.set_acceleration(values);self.acceleration=values;Ok(())
     }
     fn uses_clock(&self)->bool{true}
+    fn set_clock_hz(&mut self,hz:u64){self.device=AccelDevice::new(self.motion.clone(),hz);self.device.set_acceleration(self.acceleration);}
     fn advance_to(&mut self,cycle:u64){self.motion.cycle.store(cycle,Ordering::Relaxed);}
     fn i2c_start(&mut self,r:bool)->bool{self.device.start(r)}
     fn i2c_write(&mut self,b:u8)->bool{self.device.write(b)}
@@ -206,6 +207,6 @@ mod tests{
     #[test]fn ws2812_grb(){let mut d=build(&Connection::Rmt{pin:21},json!({"type":"ws2812","count":1})).unwrap();let bits:Vec<bool>=[2u8,1,3].iter().flat_map(|b|(0..8).rev().map(move|i|b&(1<<i)!=0)).collect();d.rmt_frame(&bits);assert_eq!(d.state()["rgb"],json!([[1,2,3]]));}
     #[test]fn analog_and_eeprom(){let mut d=build(&Connection::Adc{pin:1},json!({"type":"potentiometer","position":0.5})).unwrap();assert_eq!(d.adc_raw(),Some(2048));assert!(d.configure("position",json!(1.1)).is_err());let mut m=build(&i2c(0x50),json!({"type":"24c02"})).unwrap();m.i2c_start(false);m.i2c_write(7);m.i2c_write(17);m.i2c_write(19);m.i2c_start(false);m.i2c_write(0);m.i2c_start(true);assert_eq!(m.i2c_read(),19);}
     #[test]fn spi_matrix_and_loopback(){let mut m=build(&Connection::Spi{host:2,sclk:10,mosi:11,miso:None,cs:13},json!({"type":"max7219"})).unwrap();m.spi_transfer(&[1,42],0);assert_eq!(m.state()["digits"][0],42);let mut u=build(&Connection::Uart{tx:17,rx:18,baud:115200},json!({"type":"uart-loopback"})).unwrap();u.uart_tx(23);assert_eq!(u.uart_rx(1),vec![23]);}
-    #[test]fn accelerometer_guest_time(){let mut d=build(&i2c(0x53),json!({"type":"adxl345","acceleration_g":[0.0,0.0,1.0]})).unwrap();assert!(d.uses_clock());d.i2c_start(false);d.i2c_write(0x2d);d.i2c_write(8);d.advance_to(esp32s3::periph::CPU_HZ);d.i2c_start(false);d.i2c_write(0x36);d.i2c_start(true);assert_eq!(i16::from_le_bytes([d.i2c_read(),d.i2c_read()]),256);}
+    #[test]fn accelerometer_guest_time(){let mut d=build(&i2c(0x53),json!({"type":"adxl345","acceleration_g":[0.0,0.0,1.0]})).unwrap();assert!(d.uses_clock());d.set_clock_hz(160_000_000);d.i2c_start(false);d.i2c_write(0x2d);d.i2c_write(8);d.advance_to(160_000_000);d.i2c_start(false);d.i2c_write(0x36);d.i2c_start(true);assert_eq!(i16::from_le_bytes([d.i2c_read(),d.i2c_read()]),256);}
     #[test]fn rejects_wrong_address(){assert!(build(&i2c(0x50),json!({"type":"ssd1306"})).is_err());}
 }

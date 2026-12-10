@@ -69,8 +69,12 @@ jobs:
         id: rom-cache
         uses: actions/cache/restore@v4
         with:
-          path: roms/esp32s3_rev0_rom.elf
-          key: esp32s3-mask-rom-v1-${{ env.ESP32SIM_ROM_REV }}
+          path: |
+            roms/esp32_rev300_rom.elf
+            roms/esp32s3_rev0_rom.elf
+            roms/esp32c3_rev3_rom.elf
+            roms/esp32c6_rev0_rom.elf
+          key: esp32-family-mask-rom-v1-${{ env.ESP32SIM_ROM_REV }}
       - name: Obtain mask ROM
         if: steps.rom-cache.outputs.cache-hit != 'true'
         run: |
@@ -80,7 +84,11 @@ jobs:
         if: steps.rom-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: roms/esp32s3_rev0_rom.elf
+          path: |
+            roms/esp32_rev300_rom.elf
+            roms/esp32s3_rev0_rom.elf
+            roms/esp32c3_rev3_rom.elf
+            roms/esp32c6_rev0_rom.elf
           key: ${{ steps.rom-cache.outputs.cache-primary-key }}
       - name: Test firmware and GPIO loop
         run: |
@@ -162,9 +170,102 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  chip-smoke:
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: esp32
+            board: esp32
+            rom: esp32_rev300_rom.elf
+          - chip: esp32c3
+            board: esp32-c3
+            rom: esp32c3_rev3_rom.elf
+          - chip: esp32c6
+            board: esp32-c6
+            rom: esp32c6_rev0_rom.elf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-linux
+          path: native
+      - name: Restore test firmware
+        id: firmware-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            examples/firmware/build/bootloader/bootloader.bin
+            examples/firmware/build/partition_table/partition-table.bin
+            examples/firmware/build/pinarium_smoke.bin
+            examples/firmware/build/flasher_args.json
+          key: ${{ matrix.chip }}-firmware-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.ESP_IDF_VERSION }}-${{ hashFiles('examples/firmware/**') }}
+      - name: Build test firmware
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
+        env:
+          CHIP: ${{ matrix.chip }}
+        run: docker run --rm -v "$PWD:/project" -w /project/examples/firmware "espressif/idf:$ESP_IDF_VERSION" idf.py set-target "$CHIP" build
+      - name: Save test firmware
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            examples/firmware/build/bootloader/bootloader.bin
+            examples/firmware/build/partition_table/partition-table.bin
+            examples/firmware/build/pinarium_smoke.bin
+            examples/firmware/build/flasher_args.json
+          key: ${{ steps.firmware-cache.outputs.cache-primary-key }}
+      - name: Restore mask ROMs
+        id: rom-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            roms/esp32_rev300_rom.elf
+            roms/esp32s3_rev0_rom.elf
+            roms/esp32c3_rev3_rom.elf
+            roms/esp32c6_rev0_rom.elf
+          key: esp32-family-mask-rom-v1-${{ env.ESP32SIM_ROM_REV }}
+      - name: Obtain mask ROMs
+        if: steps.rom-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/mikroverk/esp32sim/$ESP32SIM_ROM_REV/tools/fetch-rom-elfs.sh" -o /tmp/fetch-roms.sh
+          sh /tmp/fetch-roms.sh "$PWD/roms"
+      - name: Test firmware and GPIO loop
+        env:
+          BOARD: ${{ matrix.board }}
+          ROM: ${{ matrix.rom }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          executable = next(pathlib.Path("native").rglob("pinarium"))
+          executable.chmod(0o755)
+          fw = pathlib.Path("examples/firmware/build")
+          flash = json.loads((fw / "flasher_args.json").read_text())["flash_files"]
+          args = [str(executable.resolve()), "examples/ultrasonic-" + os.environ["BOARD"] + ".json",
+                  "roms/" + os.environ["ROM"], "50000000"]
+          args += [offset + ":" + str(fw / path) for offset, path in flash.items()]
+          with open("uart.log", "wb") as uart, open("state.log", "wb") as state:
+              subprocess.run(args, stdout=uart, stderr=state, check=True, timeout=180)
+          assert "PINARIUM_ECHO_OK" in pathlib.Path("uart.log").read_text(errors="replace")
+          state = json.loads(pathlib.Path("state.log").read_text().splitlines()[-1])
+          assert state["board"] == os.environ["BOARD"]
+          assert state["components"]["status"]["on"] is True
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-test-logs-${{ matrix.chip }}
+          path: |
+            uart.log
+            state.log
+          if-no-files-found: ignore
+
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [linux, android]
+    needs: [linux, android, chip-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
