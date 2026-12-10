@@ -1,0 +1,7 @@
+ESP32-S3 ROM ELF: Copyright (c) 2015-2022 Espressif Systems (Shanghai) Co. Ltd.
+Source distribution: https://github.com/espressif/esp-rom-elfs/releases/tag/20260528
+License: Apache License 2.0 (esp-rom-elfs.txt).
+ROM third-party notices: https://docs.espressif.com/projects/esp-idf/en/latest/esp32/COPYRIGHT.html#rom-source-code-copyrights
+
+Demo firmware: built from examples/firmware in the Pinarium source tree using ESP-IDF v5.4.2.
+ESP-IDF: https://github.com/espressif/esp-idf/tree/v5.4.2

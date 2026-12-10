@@ -28,7 +28,7 @@ See [supported targets](docs/targets.md), [native library usage](docs/usage.md),
 
 ## Android
 
-See the [Android SDK guide](docs/android.md) for AAR installation, Java integration and source builds.
+See the [Android SDK guide](docs/android.md) for AAR installation, Java integration and source builds. [Pinarium Workbench](docs/workbench.md) is a lightweight interactive Android client distributed as an APK.
 
 ## Dependencies
 

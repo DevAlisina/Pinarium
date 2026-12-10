@@ -107,6 +107,19 @@ jobs:
             uart.log
             state.log
           if-no-files-found: ignore
+      - name: Stage Workbench demo
+        run: |
+          mkdir -p demo-assets/demo
+          cp examples/ultrasonic.json demo-assets/demo/circuit.json
+          cp roms/esp32s3_rev0_rom.elf demo-assets/demo/rom.elf
+          cp examples/firmware/build/bootloader/bootloader.bin demo-assets/demo/bootloader.bin
+          cp examples/firmware/build/partition_table/partition-table.bin demo-assets/demo/partition-table.bin
+          cp examples/firmware/build/pinarium_smoke.bin demo-assets/demo/app.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench-demo-assets
+          path: demo-assets/
+          if-no-files-found: error
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -143,9 +156,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Assemble Android SDK and sample
+      - name: Assemble Android SDK
         working-directory: android
-        run: ./gradlew --no-daemon :pinarium:assembleRelease :pinarium:publishReleasePublicationToDistributionRepository :sample:assembleDebug
+        run: ./gradlew --no-daemon :pinarium:assembleRelease :pinarium:publishReleasePublicationToDistributionRepository
       - name: Verify AAR
         run: |
           python3 - <<'PY'
@@ -162,12 +175,61 @@ jobs:
           mkdir -p dist
           VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
           cp android/pinarium/build/outputs/aar/pinarium-release.aar "dist/pinarium-android-$VERSION.aar"
-          cp android/sample/build/outputs/apk/debug/sample-debug.apk "dist/pinarium-sample-$VERSION.apk"
           (cd android/build/repository && zip -qr "../../../dist/pinarium-maven-$VERSION.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: pinarium-android-sdk
           path: dist/
+          if-no-files-found: error
+
+  workbench:
+    needs: [linux, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-android-sdk
+          path: sdk
+      - uses: actions/download-artifact@v4
+        with:
+          name: workbench-demo-assets
+          path: demo-assets
+      - name: Build Workbench against the release AAR
+        working-directory: android
+        run: |
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' ../Cargo.toml | head -1)
+          ./gradlew --no-daemon :workbench:assembleDebug \
+            "-PpinariumAar=$GITHUB_WORKSPACE/sdk/pinarium-android-$VERSION.aar" \
+            "-PpinariumDemo=$GITHUB_WORKSPACE/demo-assets"
+      - name: Verify and stage APK
+        run: |
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p workbench-dist
+          APK="workbench-dist/pinarium-workbench-$VERSION.apk"
+          cp android/workbench/build/outputs/apk/debug/workbench-debug.apk "$APK"
+          python3 - "$APK" <<'PY'
+          from zipfile import ZipFile
+          import sys
+          with ZipFile(sys.argv[1]) as apk:
+              names = set(apk.namelist())
+              assert {"classes.dex", "lib/arm64-v8a/libpinarium.so",
+                      "lib/arm64-v8a/libpinarium_jni.so",
+                      "assets/demo/circuit.json", "assets/demo/rom.elf",
+                      "assets/demo/bootloader.bin", "assets/demo/partition-table.bin",
+                      "assets/demo/app.bin"} <= names
+          PY
+          du -h "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinarium-workbench
+          path: workbench-dist/*.apk
           if-no-files-found: error
 
   chip-smoke:
@@ -265,7 +327,7 @@ jobs:
 
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [linux, android, chip-smoke]
+    needs: [linux, android, chip-smoke, workbench]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -283,6 +345,10 @@ jobs:
         with:
           name: pinarium-android-arm64
           path: native-android
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-workbench
+          path: dist
       - name: Publish version
         env:
           GH_TOKEN: ${{ github.token }}

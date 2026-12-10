@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PinariumAndroid"
-include(":pinarium", ":sample")
+include(":pinarium", ":workbench")
