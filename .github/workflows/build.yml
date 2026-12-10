@@ -29,6 +29,12 @@ jobs:
           cache-on-failure: true
       - run: cargo test
       - run: cargo build --release
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test JNI host binding
+        run: bash android/scripts/test-host.sh
       - uses: actions/upload-artifact@v4
         with:
           name: pinarium-linux
@@ -95,7 +101,7 @@ jobs:
           if-no-files-found: ignore
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -108,10 +114,12 @@ jobs:
           LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang"
           test -x "$LINKER"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LINKER" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" >> "$GITHUB_ENV"
           echo "version=$(sha256sum "$NDK/source.properties" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android-aarch64-api23-${{ steps.ndk.outputs.version }}
+          key: android-aarch64-api23-16k-${{ steps.ndk.outputs.version }}
           cache-on-failure: true
       - name: Compile Android library
         run: cargo build --release --lib --target aarch64-linux-android
@@ -121,3 +129,72 @@ jobs:
           path: |
             target/aarch64-linux-android/release/libpinarium.so
             include/pinarium.h
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble Android SDK and sample
+        working-directory: android
+        run: ./gradlew --no-daemon :pinarium:assembleRelease :pinarium:publishReleasePublicationToDistributionRepository :sample:assembleDebug
+      - name: Verify AAR
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from io import BytesIO
+          with ZipFile("android/pinarium/build/outputs/aar/pinarium-release.aar") as aar:
+              names = set(aar.namelist())
+              assert {"AndroidManifest.xml", "classes.jar", "jni/arm64-v8a/libpinarium.so", "jni/arm64-v8a/libpinarium_jni.so", "proguard.txt"} <= names
+              with ZipFile(BytesIO(aar.read("classes.jar"))) as jar:
+                  assert "io/github/devalisina/pinarium/PinariumSession.class" in jar.namelist()
+          PY
+      - name: Package Android distribution
+        run: |
+          mkdir -p dist
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          cp android/pinarium/build/outputs/aar/pinarium-release.aar "dist/pinarium-android-$VERSION.aar"
+          cp android/sample/build/outputs/apk/debug/sample-debug.apk "dist/pinarium-sample-$VERSION.apk"
+          (cd android/build/repository && zip -qr "../../../dist/pinarium-maven-$VERSION.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinarium-android-sdk
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-android-sdk
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-linux
+          path: native-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinarium-android-arm64
+          path: native-android
+      - name: Publish version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+            exit 0
+          fi
+          (cd native-linux && zip -qr "../dist/pinarium-linux-$VERSION.zip" .)
+          (cd native-android && zip -qr "../dist/pinarium-native-android-arm64-$VERSION.zip" .)
+          (cd dist && sha256sum ./* > SHA256SUMS)
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Pinarium $VERSION" --generate-notes

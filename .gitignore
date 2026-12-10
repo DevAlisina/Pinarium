@@ -3,3 +3,7 @@
 /examples/firmware/build/
 /examples/firmware/sdkconfig
 /examples/firmware/sdkconfig.old
+
+/android/.gradle/
+/android/**/build/
+/android/local.properties

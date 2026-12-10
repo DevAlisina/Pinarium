@@ -61,4 +61,4 @@ UART0 is written to standard output and the component snapshot to standard error
 
 ## Android
 
-Install the Rust aarch64-linux-android target and Android NDK. Set `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` to the NDK's aarch64-linux-android23-clang executable, then run `cargo build --release --lib --target aarch64-linux-android`. The shared library exposes the C ABI for native integration.
+The [Android SDK guide](android.md) describes the AAR, Java API and native build requirements.

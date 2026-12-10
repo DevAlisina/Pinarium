@@ -12,7 +12,7 @@ Pinarium provides a platform-independent Rust library and C ABI. The ESP32-S3 ba
 | Circuit | Component instances, terminals, connections, signal routing and scheduled transitions |
 | Components | Digital component models and registration |
 | Transport | Routed I²C, SPI, UART, RMT, ADC and PWM endpoints |
-| Host interface | Rust and C APIs, state snapshots, event streams and PCM exchange |
+| Host interface | Rust, C and Java APIs, state snapshots, event streams and PCM exchange |
 
 The emulator owns virtual time. GPIO transitions and timed component responses use its cycle counter. Peripheral endpoints dispatch routed transactions to independent device models; ADC inputs and PWM observations use the backend's peripheral interfaces.
 
@@ -24,6 +24,10 @@ cargo test
 ```
 
 See [native library usage](docs/usage.md), [C API](include/pinarium.h), and [example circuits](examples/).
+
+## Android
+
+See the [Android SDK guide](docs/android.md) for AAR installation, Java integration and source builds.
 
 ## Dependencies
 
