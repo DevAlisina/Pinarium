@@ -1,0 +1,19 @@
+{
+  "board": "esp32-s3",
+  "components": [
+    {"id":"led","model":{"type":"led"}},
+    {"id":"servo","model":{"type":"sg90"}}
+  ],
+  "connections": [
+    ["esp32.GPIO6","led.IN"],
+    ["esp32.GPIO7","servo.PWM"]
+  ],
+  "peripherals": [
+    {"id":"registers","connection":{"type":"i2c","bus":0,"address":72,"sda":8,"scl":9},"model":{"type":"register-bank","registers":{"0":42}}},
+    {"id":"spi","connection":{"type":"spi","host":2,"sclk":10,"mosi":11,"miso":12,"cs":13},"model":{"type":"spi-exchange","response":[165,90]}},
+    {"id":"serial","connection":{"type":"uart","tx":17,"rx":18,"baud":115200}},
+    {"id":"rmt","connection":{"type":"rmt","pin":21}},
+    {"id":"analog","connection":{"type":"adc","pin":1},"model":{"type":"adc-source","raw":2048}},
+    {"id":"pwm","connection":{"type":"pwm","pin":15}}
+  ]
+}

@@ -1,29 +1,53 @@
 # Native library
 
-The initial backend uses the ESP32-S3 model in esp32sim. Supply the ESP32-S3 mask ROM ELF from Espressif's esp-rom-elfs package and a flash image built for that chip.
+Build the library with `cargo build --release` and run its tests with `cargo test`. The native API is declared in `include/pinarium.h`.
 
-## Build
+## Circuit configuration
 
-```sh
-cargo build --release
-cargo test
-```
+A circuit selects the `esp32-s3` board and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Each terminal is connected once. Digital inputs can share a GPIO, and GPIO outputs have a single external driver. Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
 
-The library exports a C ABI declared in `include/pinarium.h`. A session owns an independent emulator and circuit. Use one host thread per session. The host provides ROM bytes, flash segments and successive scheduling-step budgets, and retrieves UART0 bytes and JSON component states. Pausing is accomplished by withholding further execution budgets. Destroy the session to stop it.
-
-## Circuit format
-
-See `examples/ultrasonic.json`. Each component has a unique ID, a model configuration and one connection per signal terminal. GPIO references use `esp32.GPIO<N>`. The initial topology supports MCU-to-component connections, one external driver per GPIO, and fan-out to component inputs. Signals represent ideal digital levels. Power rails and analog loading are outside the signal model.
-
-| Model | Signal terminals | Parameters |
+| Digital model | Terminals | Parameters |
 | --- | --- | --- |
 | led | IN | |
-| button | OUT | pressed (boolean) |
+| button | OUT | pressed |
 | hc-sr04 | TRIG, ECHO | distance_cm (2–400) |
 | sg90 | PWM | |
 | tb6612fng | STBY, AIN1, AIN2, PWMA, BIN1, BIN2, PWMB | |
 
-The GPIO adapter receives software-routed output levels. The servo model decodes nominal 1–2 ms software pulses, and the motor driver reports instantaneous digital channel states. Hardware-generated PWM routing and motor dynamics require additional backend integration. The ultrasonic model uses nominal acoustic propagation and a fixed response latency.
+GPIO uses ideal digital levels. SG90 and TB6612FNG accept software-driven signals and hardware PWM observations. The servo uses nominal 1–2 ms pulses; motor state describes logical drive and duty.
+
+A peripheral entry contains an ID, a typed connection and an optional model configuration. The connection determines the default model.
+
+| Connection | Fields | Default model | Writable parameters |
+| --- | --- | --- | --- |
+| i2c | bus, address, sda, scl | register-bank | registers: map of byte addresses to bytes |
+| spi | host, sclk, mosi, miso, cs | spi-exchange | response: byte array |
+| uart | tx, rx, baud | uart-endpoint | send: byte array |
+| rmt | pin | rmt-capture | |
+| adc | pin | adc-source | raw: 0–4095 |
+| pwm | pin | pwm-monitor | |
+
+I²C register banks support pointer writes, sequential reads and sequential writes. SPI devices match physical routes and chip select, and return their configured response padded with 0xff. UART pins are named from the MCU's perspective; incoming data is paced at the configured baud. RMT captures decoded transmitted bits. ADC sources supply post-attenuation counts on GPIO1–20. Hardware PWM and ADC observations are sampled at execution boundaries; PWM duty ranges from 0 to 65535. The I²S API queues stereo input frames per controller and exposes a captured mono PCM tail.
+
+## Session lifecycle
+
+Create a session, load the ESP32-S3 mask ROM ELF from Espressif's esp-rom-elfs package, write the firmware's flash segments at their generated offsets, and boot. The state transitions are:
+
+- configuring → ready: boot
+- ready → paused → ready: pause and resume
+- ready → halted, reset-requested or faulted: guest stop
+- booted session → stopped: stop
+- halted, paused, stopped, ready or reset-requested → ready: guest reset
+
+Execution is synchronous and bounded by the scheduling-step budget passed to `pn_run`. Reset preserves flash, the circuit and the virtual clock. Create a new session for a power-on simulation. Each session is owned by one host thread.
+
+`pn_clock` returns elapsed cycles and clock frequency. `pn_capabilities` reports available controllers, pins and models. `pn_snapshot` returns session and component state. `pn_set_parameter` accepts a JSON value for a named component or peripheral parameter.
+
+`pn_take_events` drains up to 1024 retained events. Each event contains cycle, kind, source and data; the batch reports the number of dropped oldest events. SPI and RMT event payloads contain up to 256 entries and report their full lengths. UART console bytes are retrieved separately with `pn_take_uart`. The C API returns allocated JSON and byte buffers owned by the caller; release them using the matching Pinarium free function.
+
+## Rust device extensions
+
+`ComponentRegistry::register` accepts a factory producing a `Component`. `DeviceRegistry::register` accepts a factory producing a `PeripheralModel` for a typed connection. Pass both registries to `Session::new_with_registries`. Component implementations define terminals, state and signal callbacks. Peripheral implementations define the transaction callbacks associated with their transport and their configurable state.
 
 ## CLI
 
@@ -31,8 +55,8 @@ The GPIO adapter receives software-routed output levels. The servo model decodes
 cargo run --release --bin pinarium -- examples/ultrasonic.json roms/esp32s3_rev0_rom.elf 20000000 0x0:bootloader.bin 0x8000:partition-table.bin 0x10000:app.bin
 ```
 
-Flash offsets must match the firmware's generated flash layout. UART0 is written to standard output; the component snapshot is written to standard error.
+UART0 is written to standard output and the component snapshot to standard error.
 
 ## Android
 
-Install the Rust aarch64-linux-android target and Android NDK, then set `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` to the NDK's aarch64-linux-android23-clang executable. Build with `cargo build --release --lib --target aarch64-linux-android`. The resulting shared library is intended for native hosts; Java/Kotlin applications require a JNI binding.
+Install the Rust aarch64-linux-android target and Android NDK. Set `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` to the NDK's aarch64-linux-android23-clang executable, then run `cargo build --release --lib --target aarch64-linux-android`. The shared library exposes the C ABI for native integration.

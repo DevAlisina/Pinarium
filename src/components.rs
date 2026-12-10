@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -23,10 +24,40 @@ pub trait Component {
     fn terminals(&self) -> &'static [(&'static str, Direction)];
     fn receive(&mut self, terminal: &str, cycle: u64, level: bool, hz: u64) -> Vec<Transition>;
     fn state(&self) -> Value;
+    fn pwm(&mut self, _terminal: &str, _signal: Option<(f64, u32)>) {}
+    fn disconnected(&mut self, _terminal: &str) {}
     fn initial_outputs(&self) -> Vec<(&'static str, bool)> { Vec::new() }
     fn configure(&mut self, _parameter: &str, _value: Value) -> Result<Vec<(&'static str, bool)>, String> {
         Err("unsupported parameter".into())
     }
+}
+
+type Factory = Box<dyn Fn(Value) -> Result<Box<dyn Component>, String>>;
+
+pub struct ComponentRegistry { factories: BTreeMap<String, Factory> }
+impl Default for ComponentRegistry {
+    fn default() -> Self {
+        let mut registry = Self { factories: BTreeMap::new() };
+        for name in ["led", "button", "hc-sr04", "sg90", "tb6612fng"] {
+            registry.register(name, |config| {
+                build(serde_json::from_value(config).map_err(|e| e.to_string())?)
+            }).expect("unique built-in model");
+        }
+        registry
+    }
+}
+impl ComponentRegistry {
+    pub fn register(&mut self, name: &str, factory: impl Fn(Value) -> Result<Box<dyn Component>, String> + 'static) -> Result<(), String> {
+        if name.is_empty() || self.factories.contains_key(name) { return Err("invalid or duplicate model type".into()); }
+        self.factories.insert(name.into(), Box::new(factory));
+        Ok(())
+    }
+    pub fn create(&self, config: Value) -> Result<Box<dyn Component>, String> {
+        let name = config.get("type").and_then(Value::as_str).ok_or("model type is required")?;
+        let factory = self.factories.get(name).ok_or_else(|| format!("unknown component type {name}"))?;
+        factory(config)
+    }
+    pub fn names(&self) -> Vec<&str> { self.factories.keys().map(String::as_str).collect() }
 }
 
 pub fn build(config: ModelConfig) -> Result<Box<dyn Component>, String> {
@@ -37,7 +68,7 @@ pub fn build(config: ModelConfig) -> Result<Box<dyn Component>, String> {
             distance: checked_distance(distance_cm)?, rise: None, busy_until: 0,
         }),
         ModelConfig::Servo => Box::new(Servo { rise: None, angle: None }),
-        ModelConfig::MotorDriver => Box::new(MotorDriver([false; 7])),
+        ModelConfig::MotorDriver => Box::new(MotorDriver { levels: [false; 7], duty: [None; 2] }),
     })
 }
 
@@ -53,6 +84,7 @@ impl Component for Led {
     fn receive(&mut self, _: &str, _: u64, level: bool, _: u64) -> Vec<Transition> {
         self.0 = level; Vec::new()
     }
+    fn disconnected(&mut self, _: &str) { self.0 = false; }
     fn state(&self) -> Value { json!({"on":self.0}) }
 }
 struct Button(bool);
@@ -83,6 +115,7 @@ impl Component for Ultrasonic {
         self.busy_until = t.saturating_add(cycles(hz, 60_000.0)).max(off);
         vec![(on, "ECHO", true), (off, "ECHO", false)]
     }
+    fn disconnected(&mut self, _: &str) { self.rise = None; }
     fn state(&self) -> Value { json!({"distance_cm": self.distance}) }
     fn configure(&mut self, p: &str, v: Value) -> Result<Vec<(&'static str, bool)>, String> {
         if p != "distance_cm" { return Err("unknown ultrasonic parameter".into()); }
@@ -101,23 +134,39 @@ impl Component for Servo {
         }
         Vec::new()
     }
+    fn pwm(&mut self, _: &str, signal: Option<(f64, u32)>) {
+        if let Some((hz, duty)) = signal {
+            if hz > 0.0 {
+                let us = 1e6 * f64::from(duty) / (65535.0 * hz);
+                if (1000.0..=2000.0).contains(&us) { self.angle = Some((us - 1000.0) * 0.18); }
+            }
+        }
+    }
+    fn disconnected(&mut self, _: &str) { self.rise = None; }
     fn state(&self) -> Value { json!({"angle_deg":self.angle}) }
 }
-struct MotorDriver([bool; 7]);
+struct MotorDriver { levels: [bool; 7], duty: [Option<u32>; 2] }
 impl Component for MotorDriver {
     fn terminals(&self) -> &'static [(&'static str, Direction)] {
         &[("STBY",Direction::Input),("AIN1",Direction::Input),("AIN2",Direction::Input),
           ("PWMA",Direction::Input),("BIN1",Direction::Input),("BIN2",Direction::Input),("PWMB",Direction::Input)]
     }
     fn receive(&mut self, pin: &str, _: u64, high: bool, _: u64) -> Vec<Transition> {
-        if let Some(i) = self.terminals().iter().position(|p|p.0==pin) { self.0[i] = high; }
+        if let Some(i) = self.terminals().iter().position(|p|p.0==pin) { self.levels[i] = high; }
         Vec::new()
     }
+    fn disconnected(&mut self, pin: &str) {
+        if let Some(i) = self.terminals().iter().position(|p| p.0 == pin) { self.levels[i] = false; }
+    }
+    fn pwm(&mut self, pin: &str, signal: Option<(f64, u32)>) {
+        match pin { "PWMA" => self.duty[0] = signal.map(|s| s.1), "PWMB" => self.duty[1] = signal.map(|s| s.1), _ => {} }
+    }
     fn state(&self) -> Value {
-        let channel = |a: usize| if !self.0[0] { "standby" }
-            else if !self.0[a+2] || (self.0[a] && self.0[a+1]) { "brake" }
-            else { match (self.0[a], self.0[a+1]) { (true,false)=>"forward",(false,true)=>"reverse",_=>"coast" } };
-        json!({"a":channel(1),"b":channel(4)})
+        let duty = |i: usize, a: usize| self.duty[i].unwrap_or(if self.levels[a+2] { 65535 } else { 0 });
+        let channel = |a: usize, i: usize| if !self.levels[0] { "standby" }
+            else if duty(i,a) == 0 || (self.levels[a] && self.levels[a+1]) { "brake" }
+            else { match (self.levels[a], self.levels[a+1]) { (true,false)=>"forward",(false,true)=>"reverse",_=>"coast" } };
+        json!({"a":channel(1,0),"b":channel(4,1),"duty_a":duty(0,1),"duty_b":duty(1,4)})
     }
 }
 

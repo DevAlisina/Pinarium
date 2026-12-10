@@ -24,6 +24,21 @@ int32_t pn_run(pn_session *session, uint64_t budget);
 int32_t pn_set_parameter(pn_session *session, const char *id, const char *key, const char *json_value);
 int32_t pn_snapshot(pn_session *session, char **out_json);
 int32_t pn_take_uart(pn_session *session, uint8_t **out_data, size_t *out_size);
+int32_t pn_pause(pn_session *session);
+int32_t pn_resume(pn_session *session);
+int32_t pn_stop(pn_session *session);
+int32_t pn_reset(pn_session *session, uint32_t *cause);
+int32_t pn_clock(pn_session *session, uint64_t *cycle, uint64_t *hz);
+int32_t pn_capabilities(pn_session *session, char **out_json);
+/* Drain the bounded event queue. Free returned JSON with pn_free_string. */
+int32_t pn_take_events(pn_session *session, char **out_json);
+/* Send bytes to a controller; accepted is the number queued. */
+int32_t pn_send_uart(pn_session *session, uint32_t port, const uint8_t *data, size_t size, size_t *accepted);
+/* Interleaved signed 16-bit stereo PCM; count and accepted are stereo frames. */
+int32_t pn_push_pcm(pn_session *session, uint32_t port, const int16_t *data, size_t frames, size_t *accepted);
+/* Snapshot of the captured mono PCM tail, signed 16-bit little endian.
+ * size is in bytes; total_frames includes discarded samples. */
+int32_t pn_audio_snapshot(pn_session *session, uint8_t **out_data, size_t *size, uint32_t *rate, uint64_t *total_frames);
 void pn_free_string(char *value);
 void pn_free_bytes(uint8_t *data, size_t size);
 

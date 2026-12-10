@@ -1,8 +1,10 @@
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet}, rc::Rc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use esp_soc::{board::BoardEdge, BoardModel, pins::PinRoutes};
-use crate::components::{self, Component, Direction, ModelConfig};
+use esp_soc::{board::{BoardEdge,SpiPins}, BoardModel, pins::PinRoutes, uart::{UartRoute,UartInput}, SocBus};
+use crate::components::{Component, ComponentRegistry, Direction};
+use crate::transport::{DeviceRegistry, PeripheralConfig, Transport, valid_gpio};
+use crate::events::{EventQueue, SharedEvents, EventBatch};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,13 +12,15 @@ pub struct Circuit {
     pub board: String,
     pub components: Vec<InstanceConfig>,
     pub connections: Vec<[String; 2]>,
+    #[serde(default)]
+    pub peripherals: Vec<PeripheralConfig>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceConfig {
     pub id: String,
-    pub model: ModelConfig,
+    pub model: Value,
 }
 
 struct Instance {
@@ -33,19 +37,26 @@ pub(crate) struct VirtualBoard {
     driven: BTreeMap<u8, bool>,
     pending: BTreeMap<u64, Vec<(u8, bool)>>,
     ready: Vec<BoardEdge>,
+    events: SharedEvents,
+    transport: Transport,
+    pwm: BTreeMap<u8, Option<(f64,u32)>>,
 }
 
 fn gpio(endpoint: &str) -> Option<u8> {
     let pin = endpoint.strip_prefix("esp32.GPIO")?.parse::<u8>().ok()?;
     // ESP32-S3 omits GPIO22 through GPIO25.
-    (pin <= 48 && !(22..=25).contains(&pin)).then_some(pin)
+    valid_gpio(pin).then_some(pin)
 }
 
 impl Circuit {
     pub fn from_json(source: &str) -> Result<Self, String> {
         serde_json::from_str(source).map_err(|e| e.to_string())
     }
+    #[cfg(test)]
     pub(crate) fn instantiate(self, hz: u64) -> Result<SharedBoard, String> {
+        self.instantiate_with(hz,&ComponentRegistry::default(),&DeviceRegistry::default())
+    }
+    pub(crate) fn instantiate_with(self, hz: u64, registry:&ComponentRegistry, peripheral_registry:&DeviceRegistry) -> Result<SharedBoard, String> {
         if self.board != "esp32-s3" { return Err("unsupported board".into()); }
         let mut devices = BTreeMap::new();
         for spec in self.components {
@@ -53,7 +64,7 @@ impl Circuit {
                 return Err("invalid component id".into());
             }
             if devices.insert(spec.id.clone(), Instance {
-                model: components::build(spec.model)?, pins: BTreeMap::new(),
+                model: registry.create(spec.model)?, pins: BTreeMap::new(),
             }).is_some() { return Err(format!("duplicate id {}",spec.id)); }
         }
         let mut driven_pins = BTreeSet::new();
@@ -84,7 +95,11 @@ impl Circuit {
         if driven_pins.iter().any(|p|observed.contains_key(p)) {
             return Err("GPIO cannot be both a component input and output in this circuit model".into());
         }
-        Ok(Rc::new(RefCell::new(VirtualBoard { hz, now:0, devices, observed, driven, pending:BTreeMap::new(), ready:Vec::new() })))
+        let events=Rc::new(RefCell::new(EventQueue::default()));
+        let ids=devices.keys().cloned().collect();
+        let pins=observed.keys().chain(driven.keys()).copied().collect();
+        let transport=Transport::new(self.peripherals,peripheral_registry,ids,pins,events.clone(),hz)?;
+        Ok(Rc::new(RefCell::new(VirtualBoard { hz, now:0, devices, observed, driven, pending:BTreeMap::new(), ready:Vec::new(),events,transport,pwm:BTreeMap::new() })))
     }
 }
 
@@ -96,10 +111,12 @@ impl VirtualBoard {
             for (pin, level) in self.pending.remove(&at).unwrap() {
                 if self.driven.insert(pin, level) != Some(level) {
                     self.ready.push(BoardEdge { cycle: at, pin, level });
+                    self.events.borrow_mut().push(at,"gpio-input",format!("GPIO{pin}"),json!({"level":level}));
                 }
             }
         }
         self.now=cycle;
+        self.transport.set_clock(cycle);
     }
 
     fn observe(&mut self, cycle: u64, pin: u8, level: Option<bool>) {
@@ -107,11 +124,12 @@ impl VirtualBoard {
         let Some(previous) = self.observed.get_mut(&pin) else { return };
         if *previous == level { return; }
         *previous = level;
-        let Some(level) = level else { return };
+        self.events.borrow_mut().push(cycle,"gpio-output",format!("GPIO{pin}"),json!({"level":level}));
         for d in self.devices.values_mut() {
             let terminals = d.model.terminals();
             for (name, dir) in terminals {
                 if *dir != Direction::Input || d.pins.get(*name) != Some(&pin) { continue; }
+                let Some(level)=level else { d.model.disconnected(name); continue; };
                 for (at, output, value) in d.model.receive(name, cycle, level, self.hz) {
                     if let Some(&target) = d.pins.get(output) {
                         self.pending.entry(at.max(cycle)).or_default().push((target,value));
@@ -123,19 +141,43 @@ impl VirtualBoard {
     }
 
     pub(crate) fn configure(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
+        if self.transport.has(id) { return self.transport.configure(id,key,value); }
         let instance=self.devices.get_mut(id).ok_or("unknown component")?;
         for (terminal,level) in instance.model.configure(key,value)? {
             let pin=instance.pins[terminal];
             if self.driven.insert(pin,level)!=Some(level) {
                 self.ready.push(BoardEdge {cycle:self.now,pin,level});
+                self.events.borrow_mut().push(self.now,"gpio-input",format!("GPIO{pin}"),json!({"level":level}));
             }
         }
+        self.events.borrow_mut().push(self.now,"parameter",id,json!({"key":key}));
         Ok(())
+    }
+
+    pub(crate) fn take_events(&mut self)->EventBatch { self.events.borrow_mut().take() }
+    pub(crate) fn event(&mut self,cycle:u64,kind:&'static str,data:Value) {
+        self.events.borrow_mut().push(cycle,kind,"session",data);
+    }
+    pub(crate) fn apply_adc<B:SocBus>(&self,bus:&mut B)->Result<(),String> { self.transport.apply_adc(bus) }
+    pub(crate) fn synchronize<B:SocBus>(&mut self,bus:&B,cycle:u64) {
+        self.advance(cycle);
+        self.transport.sample(bus,cycle);
+        for (&pin,_) in &self.observed {
+            let signal=bus.pwm_output(pin);
+            if self.pwm.get(&pin).copied().flatten()==signal {continue}
+            self.pwm.insert(pin,signal);
+            for d in self.devices.values_mut() {
+                for (name,dir) in d.model.terminals() {
+                    if *dir==Direction::Input && d.pins.get(*name)==Some(&pin) { d.model.pwm(name,signal); }
+                }
+            }
+            self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
+        }
     }
 
     pub(crate) fn snapshot(&self)->Value {
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();
-        json!({"cycle":self.now,"components":states})
+        json!({"cycle":self.now,"components":states,"peripherals":self.transport.snapshot()})
     }
 }
 
@@ -144,6 +186,29 @@ impl BoardModel for Adapter {
     fn name(&self) -> &'static str { "pinarium" }
     fn uses_gpio_waveform(&self) -> bool { true }
     fn uses_gpio_edges(&self) -> bool { true }
+    fn uses_spi_pins(&self)->bool { self.0.borrow().transport.has_spi() }
+    fn uses_uart_pins(&self)->bool { self.0.borrow().transport.has_uart() }
+    fn i2c_devices(&mut self)->Vec<(u8,u8,Box<dyn esp_periph::i2c::I2cDevice>)> { self.0.borrow().transport.i2c_devices() }
+    fn spi_transfer_pins(&mut self,host:u8,pins:SpiPins,tx:&[u8],rx_len:usize)->Vec<u8> {
+        self.0.borrow_mut().transport.spi_transfer(host,pins,tx,rx_len)
+    }
+    fn uart_tx(&mut self,cycle:u64,route:UartRoute,byte:u8) { self.0.borrow_mut().transport.uart_tx(cycle,route,byte); }
+    fn uart_rx(&mut self,cycle:u64)->Vec<UartInput> { self.0.borrow_mut().transport.uart_rx(cycle) }
+    fn rmt_frame(&mut self,pin:u8,bits:&[bool]) { self.0.borrow_mut().transport.rmt_frame(pin,bits); }
+    fn guest_reset(&mut self,cycle:u64,cause:u32) {
+        let mut board=self.0.borrow_mut();
+        board.advance(cycle);
+        let pins:Vec<_>=board.observed.keys().copied().collect();
+        for pin in pins {board.observe(cycle,pin,None);}
+        board.transport.reset(cycle);
+        board.pwm.clear();
+        for d in board.devices.values_mut() {
+            for (name,dir) in d.model.terminals() {
+                if *dir==Direction::Input {d.model.pwm(name,None);}
+            }
+        }
+        board.event(cycle,"guest-reset",json!({"cause":cause}));
+    }
     fn gpio_waveform_at(&mut self, cycle:u64,routes:PinRoutes<'_>) {
         let mut board=self.0.borrow_mut();
         let pins:Vec<_>=board.observed.keys().copied().collect();

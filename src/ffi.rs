@@ -2,7 +2,7 @@
 use crate::{Circuit,Session,RunState};
 use std::{ffi::{c_char,CStr,CString},panic::{catch_unwind,AssertUnwindSafe},ptr,slice};
 
-pub struct Handle { session:Session, error:CString }
+pub struct Handle { session:Session, error:CString, faulted:bool }
 thread_local! { static CREATE_ERROR: std::cell::RefCell<CString> = std::cell::RefCell::new(CString::default()); }
 fn cstring(s:&str)->CString{CString::new(s.replace('\0'," ")).unwrap_or_default()}
 unsafe fn string<'a>(p:*const c_char)->Result<&'a str,String>{
@@ -17,10 +17,11 @@ unsafe fn bytes<'a>(p:*const u8,n:usize)->Result<&'a [u8],String>{
 fn guarded(h:*mut Handle, f:impl FnOnce(&mut Handle)->Result<i32,String>)->i32{
     if h.is_null(){return -1;}
     let h=unsafe{&mut *h};
+    if h.faulted {return -1;}
     match catch_unwind(AssertUnwindSafe(||f(h))){
         Ok(Ok(v))=>{h.error=CString::default();v}
         Ok(Err(e))=>{h.error=cstring(&e);-1}
-        Err(_)=>{h.error=cstring("simulation panicked; destroy this session");-1}
+        Err(_)=>{h.faulted=true;h.error=cstring("simulation panicked; destroy this session");-1}
     }
 }
 #[no_mangle]
@@ -32,7 +33,7 @@ pub unsafe extern "C" fn pn_create(config:*const c_char)->*mut Handle{
         Session::new(circuit)
     }));
     match result {
-        Ok(Ok(session))=>Box::into_raw(Box::new(Handle{session,error:CString::default()})),
+        Ok(Ok(session))=>Box::into_raw(Box::new(Handle{session,error:CString::default(),faulted:false})),
         other=>{
             let error=match other{Ok(Err(e))=>e,_=>"session initialization panicked".into()};
             CREATE_ERROR.with(|v|*v.borrow_mut()=cstring(&error));ptr::null_mut()
@@ -85,3 +86,49 @@ pub unsafe extern "C" fn pn_take_uart(h:*mut Handle,out:*mut *mut u8,len:*mut us
 pub unsafe extern "C" fn pn_free_bytes(p:*mut u8,n:usize){if !p.is_null(){drop(Box::from_raw(ptr::slice_from_raw_parts_mut(p,n)));}}
 #[no_mangle]
 pub unsafe extern "C" fn pn_free_string(p:*mut c_char){if !p.is_null(){drop(CString::from_raw(p));}}
+
+#[no_mangle]
+pub extern "C" fn pn_pause(h:*mut Handle)->i32{guarded(h,|h|{h.session.pause()?;Ok(0)})}
+#[no_mangle]
+pub extern "C" fn pn_resume(h:*mut Handle)->i32{guarded(h,|h|{h.session.resume()?;Ok(0)})}
+#[no_mangle]
+pub extern "C" fn pn_stop(h:*mut Handle)->i32{guarded(h,|h|{h.session.stop()?;Ok(0)})}
+#[no_mangle]
+pub unsafe extern "C" fn pn_reset(h:*mut Handle,cause:*mut u32)->i32{
+    guarded(h,|h|{if cause.is_null(){return Err("null cause pointer".into());} *cause=h.session.reset()?;Ok(0)})
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_clock(h:*mut Handle,cycle:*mut u64,hz:*mut u64)->i32{
+    guarded(h,|h|{if cycle.is_null()||hz.is_null(){return Err("null clock pointer".into());} *cycle=h.session.cycle();*hz=h.session.clock_hz();Ok(0)})
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_capabilities(h:*mut Handle,out:*mut *mut c_char)->i32{
+    guarded(h,|h|{if out.is_null(){return Err("null output pointer".into());} *out=cstring(&h.session.capabilities().to_string()).into_raw();Ok(0)})
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_take_events(h:*mut Handle,out:*mut *mut c_char)->i32{
+    guarded(h,|h|{if out.is_null(){return Err("null output pointer".into());}
+        *out=cstring(&serde_json::to_string(&h.session.take_events()).map_err(|e|e.to_string())?).into_raw();Ok(0)})
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_send_uart(h:*mut Handle,port:u32,data:*const u8,n:usize,accepted:*mut usize)->i32{
+    guarded(h,|h|{if accepted.is_null(){return Err("null count pointer".into());}
+        *accepted=h.session.send_uart(port as usize,bytes(data,n)?)?;Ok(0)})
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_push_pcm(h:*mut Handle,port:u32,data:*const i16,frames:usize,accepted:*mut usize)->i32{
+    guarded(h,|h|{
+        if accepted.is_null() || frames>isize::MAX as usize/4 || (frames!=0 && (data.is_null() || !data.is_aligned())) {return Err("invalid PCM buffer".into());}
+        let samples:&[[i16;2]]=if frames==0{&[]}else{slice::from_raw_parts(data.cast::<[i16;2]>(),frames)};
+        *accepted=h.session.push_pcm(port as usize,samples)?;Ok(0)
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn pn_audio_snapshot(h:*mut Handle,out:*mut *mut u8,len:*mut usize,rate:*mut u32,frames:*mut u64)->i32{
+    guarded(h,|h|{
+        if out.is_null()||len.is_null()||rate.is_null()||frames.is_null(){return Err("null output pointer".into());}
+        let (samples,hz,total)=h.session.audio();
+        let data:Box<[u8]>=samples.iter().flat_map(|sample|sample.to_le_bytes()).collect::<Vec<_>>().into_boxed_slice();
+        *rate=hz;*frames=total;*len=data.len();*out=if data.is_empty(){ptr::null_mut()}else{Box::into_raw(data) as *mut u8};Ok(0)
+    })
+}
