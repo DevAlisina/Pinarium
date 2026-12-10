@@ -34,15 +34,16 @@ try (PinariumSession session = PinariumSession.create(circuitJson)) {
 }
 ```
 
-Flash offsets must match the firmware's generated flash layout. The circuit's board field selects the microcontroller; see [supported targets](targets.md) for ROM names and bootloader offsets. The capabilities JSON reports the selected board and available interfaces. The ROM ELF and firmware are application inputs. Native failures throw `PinariumException`. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup.
+Flash offsets must match the firmware's generated flash layout. The circuit's board field selects the microcontroller; see [supported targets](targets.md) for ROM names and bootloader offsets. The capabilities JSON reports the selected board and available interfaces. The ROM ELF and firmware are application inputs. Native failures throw `PinariumException`. Calls from the wrong thread, calls after close and invalid Java arguments may throw standard Java exceptions. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup. The [native API contract](usage.md#c-api-contract) defines shared state, timing and buffer semantics.
 
 | API | Purpose |
 | --- | --- |
-| create, close | Session ownership |
+| create, close | Session ownership and optional host model registration |
 | loadRom, writeFlash, boot | Firmware initialization |
 | run, pause, resume, stop, reset | Execution control |
 | clock, capabilities, snapshot | Simulation state |
 | debug | Signal capture, CPU debugger and UART TX observation |
+| network | Virtual Wi-Fi and BLE |
 | setParameter, takeEvents | Component control and event retrieval |
 | sendUart, takeUart | UART I/O |
 | pushPcm, audioSnapshot | PCM input and captured audio |
@@ -64,4 +65,4 @@ Gradle packages the existing Cargo build and compiles the C JNI bridge. Both sha
 
 ## Host-defined models
 
-Use PinariumSession.create(circuitJson, definitionsJson, handler) to register Java callback models before constructing the session. ModelHandler receives a UTF-8 JSON request and returns a JSON object. See the [model SDK](models.md) for callback events and lifetime. The network(requestJson, firmwareElf) API initializes the virtual radio; see [virtual radio](network.md).
+Use PinariumSession.create(circuitJson, definitionsJson, handler) to register Java callback models before constructing the session. ModelHandler receives a UTF-8 JSON request and returns a JSON object. See the [model SDK](models.md) for callback events and lifetime. Callbacks run synchronously on the owner thread; they must not invoke session operations. The network(requestJson, firmwareElf) API initializes the virtual radio; see [virtual radio](network.md).

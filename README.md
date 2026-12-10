@@ -2,38 +2,49 @@
 
 An embeddable simulation library for embedded systems, combining microcontroller emulation with configurable virtual hardware.
 
-## Architecture
+Pinarium runs ESP32-family firmware against virtual circuits. It provides a Rust library, a C ABI and an Android SDK, together with a command-line runner and the Android Workbench client. The processor backends use [esp32sim](https://github.com/mikroverk/esp32sim).
 
-Pinarium provides a platform-independent Rust library and C ABI. The ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 backends use [esp32sim](https://github.com/mikroverk/esp32sim).
+## Features
 
-| Layer | Responsibility |
-| --- | --- |
-| Backend | Chip profiles, emulator dispatch and peripheral access |
-| Session | Firmware loading, lifecycle, execution budgets, clock and console |
-| Circuit | Component instances, terminals, connections, signal net resolution and scheduled transitions |
-| Components | Digital component models, portable definitions and host registration |
-| Transport | Routed I²C, SPI, UART, RMT, ADC and PWM endpoints |
-| Virtual radio | Isolated Wi-Fi access point and BLE peer control |
-| Debugger | Logic capture, VCD, instruction breakpoints, memory watchpoints and inspection |
-| Host interface | Rust, C and Java APIs, state snapshots, event streams and PCM exchange |
+- ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets.
+- Digital signal networks, scheduled transitions and configurable hardware models.
+- Routed I²C, SPI, UART, RMT, ADC and PWM; I²S PCM input and supported audio capture.
+- Logic capture, VCD export, processor breakpoints, word watchpoints and memory inspection.
+- Portable model definitions, native extensions and host callbacks.
+- Isolated virtual Wi-Fi and BLE environments.
 
-The emulator owns virtual time. GPIO transitions and timed component responses use its cycle counter. Peripheral endpoints dispatch routed transactions to independent device models; ADC inputs and PWM observations use the backend's peripheral interfaces.
+## Getting started
 
-## Build
+Download the native library, Android AAR or Workbench APK from [Releases](https://github.com/DevAlisina/Pinarium/releases).
+
+To build the native library and CLI from source:
 
 ```sh
 cargo build --release
 cargo test
 ```
 
-See [supported targets](docs/targets.md), [native library usage](docs/usage.md), [C API](include/pinarium.h), and [example circuits](examples/).
+A simulation requires a circuit definition, the selected target's mask ROM ELF and firmware flash images. See the [native quick start](docs/usage.md) and [example circuits](examples/).
 
-## Android
+## Documentation
 
-See the [Android SDK guide](docs/android.md) for AAR installation, Java integration and source builds. [Pinarium Workbench](docs/workbench.md) is a lightweight interactive Android client distributed as an APK.
+| Guide | Contents |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Engine boundaries, ownership, time and execution |
+| [Circuit format](docs/circuit.md) | JSON configuration and wiring contract |
+| [Native API](docs/usage.md) | Session lifecycle, C/Rust integration and CLI |
+| [Supported targets](docs/targets.md) | Chip profiles, ROMs and interfaces |
+| [Hardware models](docs/components.md) | Standard model behavior and configuration |
+| [Model SDK](docs/models.md) | Model descriptors, portable definitions and host extensions |
+| [Signals and debugging](docs/debug.md) | Signal resolution, trace capture and debugger requests |
+| [Virtual radio](docs/network.md) | Wi-Fi and BLE configuration |
+| [Android SDK](docs/android.md) | AAR installation, Java/Kotlin integration and builds |
+| [Workbench](docs/workbench.md) | Interactive Android client |
+| [Development](CONTRIBUTING.md) | Source layout, validation and releases |
+| [Roadmap](docs/roadmap.md) | Remaining engineering work |
+
+The native interface is declared in [pinarium.h](include/pinarium.h). Model metadata is available through session capabilities.
 
 ## Dependencies
 
-esp32sim is distributed under the MIT license.
-
-See [model SDK](docs/models.md) and [virtual radio](docs/network.md) for the extension and networking contracts.
+esp32sim is distributed under the MIT license. Mask ROMs used by the firmware examples are distributed by Espressif; the Workbench includes the applicable ROM notices.

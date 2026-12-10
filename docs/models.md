@@ -2,6 +2,10 @@
 
 Session capabilities include `model_catalog_version` and `model_catalog`. Version 1 describes the registered model name, bus (empty for digital), terminals and directions, default configuration, runtime parameter names, field types and constraints, and default or supported I2C addresses. Rust factories may supply descriptors using register_described. A factory registered without a descriptor still appears by name.
 
+The standard descriptors are maintained in [catalog.json](../src/models/catalog.json). Each descriptor includes a model name, bus, terminal names, defaults, runtime parameter names, and field metadata. The `configuration` and `runtime` flags distinguish construction options from writable runtime values. Numeric bounds, enumerations and array constraints are provided where applicable. Digital descriptors may include `terminal_directions`; I²C descriptors include a default address and may list supported addresses.
+
+Descriptors support discovery and form generation. The factory and runtime parameter implementation remain the authority for validation. A host must tolerate additional descriptor fields. A new model's descriptor, implementation and tests should be maintained together.
+
 ## Portable definitions
 
 The circuit's optional models array defines reusable types independently of the host language. Definitions are scoped to the session and cannot replace a standard or previously registered type.
@@ -51,6 +55,6 @@ The create request contains model, event=create, config and connection (null for
 | advance | cycle | state |
 | reset | null | state |
 
-ADC source responses can set raw (0–4095) or volts (0–3.3); a null value removes that source selection. For digital drives, pin identifies an output or bidirectional terminal, drive is low, high or high-z, and after_cycles is allowed on signal responses. The response can contain error to fault the callback dispatcher.
+ADC source responses can set raw (0–4095) or volts (0–3.3); a null value clears that selection in the host model. ADC sources are applied by the engine at construction, parameter updates and guest reset. For digital drives, pin identifies an output or bidirectional terminal, drive is low, high or high-z, and after_cycles is allowed on signal responses. The response can contain error to fault the callback dispatcher.
 
 Callbacks execute synchronously on the session owner thread. Do not call back into session operations from a handler. The C response buffer is 65536 bytes including the terminating NUL; the Java bridge enforces the same UTF-8 limit. Context ownership transfers at pn_create_host entry; release is called once when initialization fails or the session is destroyed. Callback errors fault the session. No host code is loaded by portable model declarations.

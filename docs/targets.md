@@ -38,4 +38,4 @@ Capabilities include the board, supported boards, CPU architecture and core coun
 
 The ultrasonic example has a circuit for each target. The test firmware is built using the corresponding ESP-IDF target (`esp32`, `esp32s3`, `esp32c3`, `esp32c6`). The classic ESP32 uses GPIO18 for the status LED; other examples use GPIO6. Trigger and echo use GPIO4 and GPIO5.
 
-See [native usage](usage.md) for the CLI and [Android SDK](android.md) for Java integration. The C ABI remains version 1.
+See [native usage](usage.md) for the CLI and [Android SDK](android.md) for Java integration. The C ABI remains version 1. The [circuit format](circuit.md) defines the common configuration contract.

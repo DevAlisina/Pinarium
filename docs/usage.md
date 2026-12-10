@@ -4,7 +4,7 @@ Build the library with `cargo build --release` and run its tests with `cargo tes
 
 ## Circuit configuration
 
-A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Connections form undirected digital nets, including component-to-component links. Named nets specify pulls and open-drain drivers. See [signal networks and debugging](debug.md). Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
+The [circuit format reference](circuit.md) defines the complete JSON contract. A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Connections form undirected digital nets, including component-to-component links. Named nets specify pulls and open-drain drivers. See [signal networks and debugging](debug.md). Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
 
 | Digital model | Terminals | Parameters |
 | --- | --- | --- |
@@ -36,9 +36,9 @@ The [standard component catalog](components.md) lists named hardware models, con
 Create a session, load the selected chip's mask ROM ELF from Espressif's esp-rom-elfs package, write the firmware's flash segments at their generated offsets, and boot. The state transitions are:
 
 - configuring → ready: boot
-- ready → paused → ready: pause and resume
-- ready → halted, reset-requested or faulted: guest stop
-- booted session → stopped: stop
+- ready → paused → ready: pause and resume; debugger stops also enter paused
+- ready → halted, reset-requested or faulted: guest stop or execution fault
+- booted session → stopped: stop (a faulted native handle must be destroyed)
 - halted, paused, stopped, ready or reset-requested → ready: guest reset
 
 Execution is synchronous and bounded by the scheduling-step budget passed to `pn_run`. Reset preserves flash, the circuit and the virtual clock. Create a new session for a power-on simulation. Each session is owned by one host thread.
@@ -46,6 +46,40 @@ Execution is synchronous and bounded by the scheduling-step budget passed to `pn
 `pn_clock` returns elapsed cycles and clock frequency. `pn_capabilities` reports available controllers, pins and models. `pn_snapshot` returns session and component state. `pn_set_parameter` accepts a JSON value for a named component or peripheral parameter.
 
 `pn_take_events` drains up to 1024 retained events. Each event contains cycle, kind, source and data; the batch reports the number of dropped oldest events. SPI and RMT event payloads contain up to 256 entries and report their full lengths. UART console bytes are retrieved separately with `pn_take_uart`. The C API returns allocated JSON and byte buffers owned by the caller; release them using the matching Pinarium free function.
+
+## C API contract
+
+The ABI version is returned by `pn_abi_version()` (currently 1). The complete signatures are in [pinarium.h](../include/pinarium.h). Session creation returns a handle or null. Operations return PN_OK (0) on success or PN_ERROR (-1) on failure, except for the additional execution results below.
+
+| `pn_run` result | Meaning |
+| --- | --- |
+| PN_OK (0) | Budget exhausted; session remains runnable |
+| PN_HALTED (1) | Guest halted |
+| PN_RESET_REQUESTED (2) | Guest requested reset; call pn_reset |
+| PN_DEBUG_PAUSED (3) | Debugger stop; inspect or change debugger configuration, then resume |
+| PN_ERROR (-1) | Invalid operation or execution fault |
+
+Use `pn_last_error(session)` after failure, or `pn_last_error(NULL)` after failed creation. The returned string is borrowed; copy it before the next operation or destruction. A panic poisons the handle and requires destruction.
+
+All input strings are NUL-terminated UTF-8. Input buffers are borrowed for the duration of the call. On success, JSON outputs from snapshot, capabilities, event, debug and network operations are released with `pn_free_string`. UART and PCM output bytes use `pn_free_bytes(pointer, original_size)`; an empty byte result may be null with size zero. Output parameters must be valid writable pointers and are only consumed after a successful call. Do not free engine allocations using the host allocator.
+
+| Data | Units and behavior |
+| --- | --- |
+| Execution budget | Positive scheduling steps |
+| Clock | Unsigned cycles and reference frequency in Hz |
+| Flash offset and length | Bytes |
+| UART input | Bytes; accepted count may be smaller than requested |
+| UART0 output | Destructive drain |
+| PCM input | Interleaved signed 16-bit stereo; counts in stereo frames |
+| PCM output | Retained signed 16-bit little-endian mono bytes, sample rate in Hz, cumulative frame count |
+
+### State and capabilities
+
+Snapshots include `board`, `state`, `cycle`, `components`, `peripherals`, `nets` and `unstable`. Component and peripheral state objects are keyed by instance ID; their contents depend on the model. Net state includes resolved level, endpoints and driver states.
+
+Capabilities include ABI and model catalog versions, selected and supported boards, clock, pin sets, controller indices, flash capacity, audio capture, debugger and virtual-radio support, and registered models. Hosts should use these values to select valid operations. The [model catalog](models.md) describes configuration and runtime controls.
+
+Event batches have `dropped` and `events` fields. Consumers should tolerate additional event kinds and model state fields. A snapshot is observational state rather than a restorable execution image. Trace and UART capture semantics are specified in [debugging](debug.md).
 
 ## Rust device extensions
 

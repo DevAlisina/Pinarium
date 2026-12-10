@@ -4,7 +4,7 @@ Workbench is an interactive Android client of the public Pinarium Java SDK. Down
 
 ## Circuit and firmware
 
-Select a board, inspect its capabilities, choose a ROM ELF and flash images at their generated offsets. The built-in ESP32-S3 ultrasonic demo includes all required firmware and ROM files. Circuit offers a JSON editor, document import/export, engine validation and a device editor for the complete standard model catalog. Digital terminals have GPIO selectors; routed devices have controller and GPIO selectors, address and baud fields. Boolean and numeric model options use typed controls; arrays and maps use JSON inputs. The engine checks model parameters, pin availability, conflicts and controller indices before accepting a device edit.
+Select a board, inspect its capabilities, choose a ROM ELF and flash images at their generated offsets. The built-in ESP32-S3 ultrasonic demo includes all required firmware and ROM files. Circuit follows the [circuit format](circuit.md) and offers a JSON editor, document import/export, engine validation and a device editor for the complete standard model catalog. Digital terminals have GPIO selectors; routed devices have controller and GPIO selectors, address and baud fields. Boolean and numeric model options use typed controls; arrays and maps use JSON inputs. The engine checks model parameters, pin availability, conflicts and controller indices before accepting a device edit.
 
 ## Execution
 
@@ -19,6 +19,10 @@ Run boots the selected firmware, Pause and Resume control execution, Step runs a
 - Audio: import raw signed 16-bit little-endian stereo PCM (up to 4 MiB) to a supported I²S input controller, cancel pending host input, and inspect, play or export the retained signed 16-bit mono capture as WAV. Output capture is supported by the ESP32-S3 backend. The input is raw PCM at the guest's configured sample rate; there is no resampling.
 
 The client uses native Android widgets and builds against the exact AAR published in the same release. It has no network permission or compiler dependency. The demo reuses the verified CI firmware and ROM. The APK uses a debug signature for development testing.
+
+## Session ownership
+
+The simulation worker owns the native session, executes bounded slices and posts periodic observations to the UI thread. The circuit editor and firmware selectors configure a new session. Close the active session before changing its circuit. Stop retains the guest state for inspection or reset; Close releases the native resources.
 
 ## Build
 

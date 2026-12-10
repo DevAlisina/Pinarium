@@ -26,7 +26,8 @@ const char *pn_last_error(const pn_session *session);
 int32_t pn_load_rom(pn_session *session, const uint8_t *data, size_t size);
 int32_t pn_write_flash(pn_session *session, size_t offset, const uint8_t *data, size_t size);
 int32_t pn_boot(pn_session *session);
-/* Executes a bounded scheduling-step budget; call again to resume. */
+/* Executes a positive scheduling-step budget. PN_OK permits another run;
+ * PN_DEBUG_PAUSED requires pn_resume, and PN_RESET_REQUESTED requires pn_reset. */
 int32_t pn_run(pn_session *session, uint64_t budget);
 int32_t pn_set_parameter(pn_session *session, const char *id, const char *key, const char *json_value);
 int32_t pn_snapshot(pn_session *session, char **out_json);
@@ -50,6 +51,7 @@ int32_t pn_audio_snapshot(pn_session *session, uint8_t **out_data, size_t *size,
 int32_t pn_debug(pn_session *session, const char *request_json, char **out_json);
 /* Virtual radio request; optional firmware ELF for BLE initialization. */
 int32_t pn_network(pn_session *session, const char *request_json, const uint8_t *data, size_t size, char **out_json);
+/* Release successful JSON outputs and byte buffers using their original size. */
 void pn_free_string(char *value);
 void pn_free_bytes(uint8_t *data, size_t size);
 
