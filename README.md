@@ -1,28 +1,39 @@
 # Pinarium
 
-Native, embeddable simulation infrastructure for embedded systems.
-
-## Status
-
-Design and feasibility stage. Firmware execution, Android compatibility and component timing have not yet been validated in Pinarium.
+An embeddable simulation library for embedded systems, combining microcontroller emulation with configurable virtual hardware components.
 
 ## Architecture
 
-- Library first: a platform-independent Rust core with a C-compatible public API planned for native hosts.
-- Start with ESP32-S3 using [esp32sim](https://github.com/mikroverk/esp32sim) as an upstream dependency, not a rewritten CPU emulator. Preserve upstream licensing and attribution.
-- Adapt the upstream `esp_soc::board::BoardModel` interface to a configurable circuit and independent component models. Route GPIO changes and scheduled input edges through the adapter; use the emulator's virtual clock, not wall time.
-- Keep the core independent of Android, JNI, and any graphical frontend. A Linux CLI and Android host can be added after the backend proof of concept.
-- Model externally observable behavior, not full analog circuitry. Unsupported peripherals and invalid wiring must be reported explicitly.
+Pinarium is designed as a platform-independent Rust library with a public C ABI.
 
-## First milestone
+| Layer | Responsibility |
+| --- | --- |
+| Core | Simulation sessions, circuit topology, component registration and event routing |
+| Emulator backend | Firmware execution and emulation of the processor and on-chip peripherals |
+| Component models | Signal-level behavior of external hardware |
+| Host bindings | Integration with native applications through the public C ABI |
 
-1. Pin a verified upstream revision and build its library dependencies on Linux and Android ARM64.
-2. Boot an unmodified test firmware and capture UART output.
-3. Attach a minimal board model, observe GPIO output and return a scheduled input edge.
-4. Verify virtual timing with repeatable tests before adding more components.
+The initial emulator backend targets the ESP32-S3 using [esp32sim](https://github.com/mikroverk/esp32sim). Its `BoardModel` interface connects the emulated SoC to the virtual circuit.
 
-No GUI, 3D simulation, plugin runtime or additional CPU architecture is required for this milestone.
+### Circuit model
 
-## Development
+A circuit consists of a microcontroller, component instances, named terminals and connections. Component models define their terminals, configuration parameters, state and responses to incoming signals. The core validates connections and routes signals between connected terminals.
 
-Keep meaningful development history and group changes by purpose. Record test results and the actual limits of each milestone. AI-assisted changes must be reviewed and validated; do not claim untested capabilities.
+### Simulation time
+
+The emulator provides the simulation timebase. Component transitions and scheduled events use virtual timestamps. GPIO output changes are delivered to connected components, and scheduled input transitions are returned to the emulator.
+
+### Host integration
+
+The public C ABI defines simulation session management, firmware loading, circuit configuration, execution control and event retrieval. Platform-specific bindings reside outside the simulation core.
+
+## Initial development target
+
+- Linux and Android ARM64 library builds using a pinned esp32sim revision.
+- ESP32-S3 firmware execution and UART output.
+- Bidirectional GPIO communication with virtual components.
+- Repeatable verification of virtual signal timing.
+
+## Dependencies
+
+The ESP32-S3 backend uses esp32sim, distributed under the MIT license.
