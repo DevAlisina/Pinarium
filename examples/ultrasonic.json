@@ -1,0 +1,12 @@
+{
+  "board": "esp32-s3",
+  "components": [
+    {"id":"sensor","model":{"type":"hc-sr04","distance_cm":50}},
+    {"id":"status","model":{"type":"led"}}
+  ],
+  "connections": [
+    ["esp32.GPIO4","sensor.TRIG"],
+    ["esp32.GPIO5","sensor.ECHO"],
+    ["esp32.GPIO6","status.IN"]
+  ]
+}

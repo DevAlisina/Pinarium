@@ -1,0 +1,13 @@
+[package]
+name = "pinarium"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+esp32s3 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
+esp-soc = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

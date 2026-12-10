@@ -1,0 +1,71 @@
+name: Build and validate
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinarium-linux
+          path: |
+            target/release/libpinarium.so
+            target/release/libpinarium.a
+            target/release/pinarium
+            include/pinarium.h
+      - name: Build ESP32-S3 test firmware
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/examples/firmware espressif/idf:v5.4.2 idf.py set-target esp32s3 build
+      - name: Obtain mask ROM
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/mikroverk/esp32sim/dbd421aef19322325c9a2def1774826ffce27e1b/tools/fetch-rom-elfs.sh -o /tmp/fetch-roms.sh
+          sh /tmp/fetch-roms.sh "$PWD/roms"
+      - name: Test firmware and GPIO loop
+        run: |
+          FW=examples/firmware/build
+          target/release/pinarium examples/ultrasonic.json roms/esp32s3_rev0_rom.elf 20000000 \
+            "0x0:$FW/bootloader/bootloader.bin" \
+            "0x8000:$FW/partition_table/partition-table.bin" \
+            "0x10000:$FW/pinarium_smoke.bin" > uart.log 2> state.log
+          grep -F PINARIUM_ECHO_OK uart.log
+          grep -F '"on":true' state.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-test-logs
+          path: |
+            uart.log
+            state.log
+          if-no-files-found: ignore
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Compile Android library
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME}}"
+          test -d "$NDK"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang"
+          cargo build --release --lib --target aarch64-linux-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinarium-android-arm64
+          path: |
+            target/aarch64-linux-android/release/libpinarium.so
+            include/pinarium.h
