@@ -10,9 +10,10 @@ Pinarium provides a platform-independent Rust library and C ABI. The ESP32, ESP3
 | --- | --- |
 | Backend | Chip profiles, emulator dispatch and peripheral access |
 | Session | Firmware loading, lifecycle, execution budgets, clock and console |
-| Circuit | Component instances, terminals, connections, signal routing and scheduled transitions |
+| Circuit | Component instances, terminals, connections, signal net resolution and scheduled transitions |
 | Components | Digital component models and registration |
 | Transport | Routed I²C, SPI, UART, RMT, ADC and PWM endpoints |
+| Debugger | Logic capture, VCD, instruction breakpoints, memory watchpoints and inspection |
 | Host interface | Rust, C and Java APIs, state snapshots, event streams and PCM exchange |
 
 The emulator owns virtual time. GPIO transitions and timed component responses use its cycle counter. Peripheral endpoints dispatch routed transactions to independent device models; ADC inputs and PWM observations use the backend's peripheral interfaces.

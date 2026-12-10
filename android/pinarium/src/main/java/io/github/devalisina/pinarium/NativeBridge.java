@@ -22,6 +22,7 @@ final class NativeBridge {
     static native long reset(long handle);
     static native long[] clock(long handle);
     static native void setParameter(long handle, byte[] id, byte[] key, byte[] value);
+    static native byte[] debug(long handle, byte[] request);
     static native byte[] snapshot(long handle);
     static native byte[] capabilities(long handle);
     static native byte[] takeEvents(long handle);

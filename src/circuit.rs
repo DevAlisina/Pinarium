@@ -1,256 +1,302 @@
-use std::{cell::RefCell, collections::{BTreeMap, BTreeSet}, rc::Rc};
+use std::{cell::RefCell,collections::{BTreeMap,BTreeSet,VecDeque},rc::Rc};
 use serde::Deserialize;
-use serde_json::{json, Value};
-use esp_soc::{board::{BoardEdge,SpiPins}, BoardModel, pins::PinRoutes, uart::{UartRoute,UartInput}, SocBus};
-use crate::components::{Component, ComponentRegistry, Direction};
-use crate::transport::{DeviceRegistry, PeripheralConfig, Transport};
+use serde_json::{json,Value};
+use esp_soc::{board::{BoardEdge,SpiPins},BoardModel,pins::PinRoutes,uart::{UartRoute,UartInput},SocBus};
+use crate::components::{Component,ComponentRegistry,Direction};
+use crate::transport::{DeviceRegistry,PeripheralConfig,Transport};
 use crate::backend::Chip;
-use crate::events::{EventQueue, SharedEvents, EventBatch};
+use crate::events::{EventQueue,SharedEvents,EventBatch};
+use crate::signal::{Drive,Level,Pull,NetConfig,resolve};
+use crate::debug::Trace;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Circuit {
-    pub board: String,
-    pub components: Vec<InstanceConfig>,
-    pub connections: Vec<[String; 2]>,
-    #[serde(default)]
-    pub peripherals: Vec<PeripheralConfig>,
+    pub board:String,
+    pub components:Vec<InstanceConfig>,
+    pub connections:Vec<[String;2]>,
+    #[serde(default)] pub peripherals:Vec<PeripheralConfig>,
+    #[serde(default)] pub nets:Vec<NetConfig>,
 }
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct InstanceConfig {
-    pub id: String,
-    pub model: Value,
+pub struct InstanceConfig {pub id:String,pub model:Value}
+struct Instance {model:Box<dyn Component>,pins:BTreeMap<String,usize>}
+#[derive(Clone)]
+struct Terminal {id:String,name:String,direction:Direction}
+struct Net {
+    id:String,endpoints:Vec<String>,gpio:Vec<(u8,String)>,listeners:Vec<Terminal>,
+    drives:BTreeMap<String,Drive>,open_drain:BTreeSet<String>,pull:Pull,level:Level,
 }
-
-struct Instance {
-    model: Box<dyn Component>,
-    pins: BTreeMap<String, u8>,
+impl Net {
+    fn effective(&self,name:&str,drive:Drive)->Drive{
+        if drive==Drive::High&&self.open_drain.contains(name){Drive::HighZ}else{drive}
+    }
+    fn resolve(&self,exclude:Option<&str>)->Level{
+        resolve(self.drives.iter().filter(|(k,_)|Some(k.as_str())!=exclude).map(|(k,&v)|self.effective(k,v)),self.pull)
+    }
 }
-
-pub(crate) type SharedBoard = Rc<RefCell<VirtualBoard>>;
+pub(crate) type SharedBoard=Rc<RefCell<VirtualBoard>>;
+type Change=(usize,String,Drive);
 pub(crate) struct VirtualBoard {
-    hz: u64,
-    now: u64,
-    devices: BTreeMap<String, Instance>,
-    observed: BTreeMap<u8, Option<bool>>,
-    driven: BTreeMap<u8, bool>,
-    pending: BTreeMap<u64, Vec<(u8, bool)>>,
-    ready: Vec<BoardEdge>,
-    events: SharedEvents,
-    transport: Transport,
-    pwm: BTreeMap<u8, Option<(f64,u32)>>,
+    hz:u64,now:u64,devices:BTreeMap<String,Instance>,nets:Vec<Net>,
+    gpio:BTreeMap<u8,usize>,driven:BTreeMap<u8,bool>,
+    pending:BTreeMap<u64,Vec<Change>>,ready:Vec<BoardEdge>,released:BTreeSet<u8>,
+    events:SharedEvents,transport:Transport,pwm:BTreeMap<u8,Option<(f64,u32)>>,
+    trace:Trace,uart_capture:bool,uart:[VecDeque<u8>;3],uart_dropped:[u64;3],
+    unstable:bool,
 }
-
-fn gpio(endpoint: &str, chip: Chip) -> Option<u8> {
-    let pin = endpoint.strip_prefix("esp32.GPIO")?.parse::<u8>().ok()?;
-    chip.valid_gpio(pin).then_some(pin)
+fn gpio(endpoint:&str,chip:Chip)->Option<u8>{
+    let pin=endpoint.strip_prefix("esp32.GPIO")?.parse::<u8>().ok()?;
+    (chip.valid_gpio(pin)&&endpoint==format!("esp32.GPIO{pin}")).then_some(pin)
 }
-
 impl Circuit {
-    pub fn from_json(source: &str) -> Result<Self, String> {
-        serde_json::from_str(source).map_err(|e| e.to_string())
-    }
+    pub fn from_json(source:&str)->Result<Self,String>{serde_json::from_str(source).map_err(|e|e.to_string())}
     #[cfg(test)]
-    pub(crate) fn instantiate(self, hz: u64) -> Result<SharedBoard, String> {
-        self.instantiate_with(hz,&ComponentRegistry::default(),&DeviceRegistry::default())
-    }
-    pub(crate) fn instantiate_with(self, hz: u64, registry:&ComponentRegistry, peripheral_registry:&DeviceRegistry) -> Result<SharedBoard, String> {
+    pub(crate) fn instantiate(self,hz:u64)->Result<SharedBoard,String>{self.instantiate_with(hz,&ComponentRegistry::default(),&DeviceRegistry::default())}
+    pub(crate) fn instantiate_with(self,hz:u64,registry:&ComponentRegistry,peripheral_registry:&DeviceRegistry)->Result<SharedBoard,String>{
         let chip=Chip::parse(&self.board)?;
-        let mut devices = BTreeMap::new();
-        for spec in self.components {
-            if spec.id.is_empty() || spec.id.contains('.') || spec.id == "esp32" {
-                return Err("invalid component id".into());
+        let mut devices=BTreeMap::new();
+        let mut terminals=BTreeMap::new();
+        for spec in self.components{
+            if spec.id.is_empty()||spec.id.contains('.')||spec.id=="esp32"{return Err("invalid component id".into())}
+            let model=registry.create(spec.model)?;
+            for &(name,direction) in model.terminals(){
+                terminals.insert(format!("{}.{name}",spec.id),Terminal{id:spec.id.clone(),name:name.into(),direction});
             }
-            if devices.insert(spec.id.clone(), Instance {
-                model: registry.create(spec.model)?, pins: BTreeMap::new(),
-            }).is_some() { return Err(format!("duplicate id {}",spec.id)); }
+            if devices.insert(spec.id.clone(),Instance{model,pins:BTreeMap::new()}).is_some(){return Err(format!("duplicate id {}",spec.id))}
         }
-        let mut driven_pins = BTreeSet::new();
-        let mut observed = BTreeMap::new();
-        for pair in self.connections {
-            let (pin, terminal) = if let Some(p) = gpio(&pair[0],chip) { (p,&pair[1]) }
-                else if let Some(p) = gpio(&pair[1],chip) { (p,&pair[0]) }
-                else { return Err(format!("connection must contain a valid {} GPIO",chip.name())); };
-            let (id, name) = terminal.split_once('.').ok_or("invalid terminal")?;
-            let instance = devices.get_mut(id).ok_or_else(||format!("unknown component {id}"))?;
-            let direction = instance.model.terminals().iter().find(|p|p.0==name)
-                .map(|p|p.1).ok_or_else(||format!("unknown terminal {terminal}"))?;
-            if direction==Direction::Input && !chip.output_gpio(pin) {return Err(format!("GPIO{pin} is input-only on {}",chip.name()));}
-            if instance.pins.insert(name.into(),pin).is_some() { return Err(format!("duplicate connection {terminal}")); }
-            match direction {
-                Direction::Input => { observed.insert(pin,None); }
-                Direction::Output => if !driven_pins.insert(pin) { return Err(format!("multiple drivers on GPIO{pin}")); },
+        let mut graph:BTreeMap<String,BTreeSet<String>>=BTreeMap::new();
+        let mut connect=|ends:&[String]|->Result<(),String>{
+            if ends.is_empty(){return Err("empty net".into())}
+            for end in ends{
+                if gpio(end,chip).is_none()&&!terminals.contains_key(end){return Err(format!("unknown endpoint {end}"))}
+                graph.entry(end.clone()).or_default();
             }
+            for pair in ends.windows(2){
+                graph.get_mut(&pair[0]).unwrap().insert(pair[1].clone());
+                graph.get_mut(&pair[1]).unwrap().insert(pair[0].clone());
+            }Ok(())
+        };
+        for pair in &self.connections{if pair[0]==pair[1]{return Err("self connection".into())}connect(pair)?;}
+        let mut names=BTreeSet::new();
+        for n in &self.nets{
+            if n.id.is_empty()||!names.insert(n.id.clone()){return Err("invalid or duplicate net ID".into())}
+            if n.open_drain.iter().any(|p|!n.endpoints.contains(p)){return Err("open-drain endpoint is not in net".into())}
+            connect(&n.endpoints)?;
         }
-        let mut driven = BTreeMap::new();
-        for (id, d) in &devices {
-            for (terminal, _) in d.model.terminals() {
-                if !d.pins.contains_key(*terminal) { return Err(format!("unconnected terminal {id}.{terminal}")); }
-            }
-            for (terminal, value) in d.model.initial_outputs() {
-                driven.insert(d.pins[terminal],value);
-            }
-        }
-        if driven_pins.iter().any(|p|observed.contains_key(p)) {
-            return Err("GPIO cannot be both a component input and output in this circuit model".into());
-        }
-        let events=Rc::new(RefCell::new(EventQueue::default()));
-        let ids=devices.keys().cloned().collect();
-        let pins=observed.keys().chain(driven_pins.iter()).copied().collect();
-        let transport=Transport::new(self.peripherals,peripheral_registry,ids,pins,events.clone(),hz,chip)?;
-        Ok(Rc::new(RefCell::new(VirtualBoard { hz, now:0, devices, observed, driven, pending:BTreeMap::new(), ready:Vec::new(),events,transport,pwm:BTreeMap::new() })))
-    }
-}
-
-impl VirtualBoard {
-    fn advance(&mut self, cycle: u64) {
-        if cycle < self.now { return; }
-        while let Some((&at,_)) = self.pending.first_key_value() {
-            if at > cycle { break; }
-            for (pin, level) in self.pending.remove(&at).unwrap() {
-                if self.driven.insert(pin, level) != Some(level) {
-                    self.ready.push(BoardEdge { cycle: at, pin, level });
-                    self.events.borrow_mut().push(at,"gpio-input",format!("GPIO{pin}"),json!({"level":level}));
+        drop(connect);
+        for end in terminals.keys(){if !graph.contains_key(end){return Err(format!("unconnected terminal {end}"))}}
+        let mut visited=BTreeSet::new();let mut nets=Vec::new();let mut pin_map=BTreeMap::new();let mut actual_names=BTreeSet::new();
+        for root in graph.keys(){
+            if visited.contains(root){continue}
+            let mut stack=vec![root.clone()];let mut ends=BTreeSet::new();
+            while let Some(end)=stack.pop(){if !visited.insert(end.clone()){continue}stack.extend(graph[&end].iter().cloned());ends.insert(end);}
+            let specs:Vec<_>=self.nets.iter().filter(|n|n.endpoints.iter().any(|e|ends.contains(e))).collect();
+            if specs.len()>1{return Err("named nets must not overlap or be joined".into())}
+            let pins:Vec<_>=ends.iter().filter_map(|e|gpio(e,chip).map(|p|(p,e.clone()))).collect();
+            let id=specs.first().map(|n|n.id.clone()).unwrap_or_else(||pins.first().map(|(p,_)|format!("GPIO{p}")).unwrap_or_else(||root.clone()));
+            if !actual_names.insert(id.clone()){return Err(format!("duplicate resolved net name {id}"))}
+            let pull=specs.first().map_or(Pull::None,|n|n.pull);
+            let open_drain:BTreeSet<_>=specs.first().map(|n|n.open_drain.iter().cloned().collect()).unwrap_or_default();
+            let mut drives=BTreeMap::new();let mut listeners=Vec::new();
+            for (p,end) in &pins{pin_map.insert(*p,nets.len());if chip.output_gpio(*p){drives.insert(end.clone(),Drive::HighZ);}}
+            for end in &ends{
+                if let Some(t)=terminals.get(end){
+                    devices.get_mut(&t.id).unwrap().pins.insert(t.name.clone(),nets.len());
+                    if t.direction.drives(){drives.insert(end.clone(),Drive::HighZ);}
+                    if t.direction.receives(){listeners.push(t.clone());}
                 }
             }
+            if !listeners.is_empty()&&drives.is_empty()&&pull==Pull::None{return Err(format!("net {id} has no output-capable terminal"))}
+            if open_drain.iter().any(|e|!drives.contains_key(e)){return Err("open-drain requires a driver terminal".into())}
+            nets.push(Net{id,endpoints:ends.into_iter().collect(),gpio:pins,listeners,drives,open_drain,pull,level:Level::HighZ});
         }
-        self.now=cycle;
-        self.transport.set_clock(cycle);
+        let events=Rc::new(RefCell::new(EventQueue::default()));
+        let transport=Transport::new(self.peripherals,peripheral_registry,devices.keys().cloned().collect(),pin_map.keys().copied().collect(),events.clone(),hz,chip)?;
+        let mut b=VirtualBoard{hz,now:0,devices,nets,gpio:pin_map,driven:BTreeMap::new(),pending:BTreeMap::new(),ready:Vec::new(),released:BTreeSet::new(),events,transport,pwm:BTreeMap::new(),trace:Trace::default(),uart_capture:false,uart:std::array::from_fn(|_|VecDeque::new()),uart_dropped:[0;3],unstable:false};
+        let mut initial=Vec::new();
+        for (id,d) in &b.devices{for (p,drive) in d.model.initial_drives(){
+            let Some(&net)=d.pins.get(p)else{return Err("unknown initial drive terminal".into())};
+            let name=format!("{id}.{p}");if !b.nets[net].drives.contains_key(&name){return Err("initial drive on input terminal".into())}
+            initial.push((net,name,drive));
+        }}
+        let all=(0..b.nets.len()).collect();
+        b.settle(0,initial,all);
+        b.ready.clear();b.released.clear();
+        if b.unstable{return Err("circuit does not settle".into())}
+        Ok(Rc::new(RefCell::new(b)))
     }
-
-    fn observe(&mut self, cycle: u64, pin: u8, level: Option<bool>) {
-        self.advance(cycle);
-        let Some(previous) = self.observed.get_mut(&pin) else { return };
-        if *previous == level { return; }
-        *previous = level;
-        self.events.borrow_mut().push(cycle,"gpio-output",format!("GPIO{pin}"),json!({"level":level}));
-        for d in self.devices.values_mut() {
-            let terminals = d.model.terminals();
-            for (name, dir) in terminals {
-                if *dir != Direction::Input || d.pins.get(*name) != Some(&pin) { continue; }
-                let Some(level)=level else { d.model.disconnected(name); continue; };
-                for (at, output, value) in d.model.receive(name, cycle, level, self.hz) {
-                    if let Some(&target) = d.pins.get(output) {
-                        self.pending.entry(at.max(cycle)).or_default().push((target,value));
+}
+impl VirtualBoard {
+    fn apply_input(&mut self,cycle:u64,pin:u8,level:Option<bool>){
+        match level{
+            Some(v)=>{self.released.remove(&pin);if self.driven.insert(pin,v)!=Some(v){self.ready.push(BoardEdge{cycle,pin,level:v});self.events.borrow_mut().push(cycle,"gpio-input",format!("GPIO{pin}"),json!({"level":v}));}}
+            None=>{if self.driven.remove(&pin).is_some(){self.released.insert(pin);self.events.borrow_mut().push(cycle,"gpio-input",format!("GPIO{pin}"),json!({"level":null}));}}
+        }
+    }
+    fn settle(&mut self,cycle:u64,mut changes:Vec<Change>,mut dirty:BTreeSet<usize>){
+        for _ in 0..256{
+            for (n,name,drive) in changes.drain(..){
+                if let Some(old)=self.nets[n].drives.get_mut(&name){if *old!=drive{*old=drive;dirty.insert(n);}}
+            }
+            if dirty.is_empty(){return}
+            for n in std::mem::take(&mut dirty){
+                let (id,level,changed,listeners,inputs)={
+                    let net=&mut self.nets[n];let level=net.resolve(None);let changed=net.level!=level;net.level=level;
+                    let inputs=net.gpio.iter().map(|(pin,name)|{
+                        let external=net.resolve(Some(name.as_str()));
+                        (*pin,if level==Level::Conflict{None}else{external.boolean()})
+                    }).collect::<Vec<_>>();
+                    (net.id.clone(),level,changed,if changed{net.listeners.clone()}else{Vec::new()},inputs)
+                };
+                for (pin,level) in inputs{self.apply_input(cycle,pin,level);}
+                if !changed{continue}
+                self.trace.record(cycle,&id,level);
+                self.events.borrow_mut().push(cycle,if level==Level::Conflict{"net-conflict"}else{"net-level"},id,json!({"level":level}));
+                for t in listeners{
+                    let d=self.devices.get_mut(&t.id).unwrap();
+                    for (at,output,drive) in d.model.receive_signal(&t.name,cycle,level,self.hz){
+                        if let Some(&target)=d.pins.get(output){
+                            let name=format!("{}.{output}",t.id);
+                            if at<=cycle{changes.push((target,name,drive));}else{self.pending.entry(at).or_default().push((target,name,drive));}
+                        }
                     }
                 }
             }
+            if changes.is_empty(){return}
         }
-        self.advance(cycle);
+        self.unstable=true;self.events.borrow_mut().push(cycle,"net-oscillation","circuit",json!({"limit":256}));
     }
-
+    fn advance(&mut self,cycle:u64){
+        if cycle<self.now{return}
+        while let Some((&at,_))=self.pending.first_key_value(){
+            if at>cycle{break}
+            self.now=at;self.transport.set_clock(at);
+            let changes=self.pending.remove(&at).unwrap();self.settle(at,changes,BTreeSet::new());
+        }
+        self.now=cycle;self.transport.set_clock(cycle);
+    }
+    fn observe_many(&mut self,cycle:u64,levels:Vec<(u8,Option<bool>)>){
+        self.advance(cycle);let mut changes=Vec::new();
+        for (pin,level) in levels{
+            let Some(&n)=self.gpio.get(&pin)else{continue};
+            let name=format!("esp32.GPIO{pin}");let drive=level.map(Drive::from).unwrap_or_default();
+            if self.nets[n].drives.get(&name).is_some_and(|old|*old!=drive){
+                self.events.borrow_mut().push(cycle,"gpio-output",format!("GPIO{pin}"),json!({"level":level}));
+                changes.push((n,name,drive));
+            }
+        }
+        self.settle(cycle,changes,BTreeSet::new());
+    }
     pub(crate) fn configure(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
-        if self.transport.has(id) { return self.transport.configure(id,key,value); }
-        let instance=self.devices.get_mut(id).ok_or("unknown component")?;
-        for (terminal,level) in instance.model.configure(key,value)? {
-            let pin=instance.pins[terminal];
-            if self.driven.insert(pin,level)!=Some(level) {
-                self.ready.push(BoardEdge {cycle:self.now,pin,level});
-                self.events.borrow_mut().push(self.now,"gpio-input",format!("GPIO{pin}"),json!({"level":level}));
-            }
+        if self.transport.has(id){return self.transport.configure(id,key,value)}
+        let d=self.devices.get_mut(id).ok_or("unknown component")?;
+        let mut changes=Vec::new();
+        for (terminal,drive) in d.model.configure_signal(key,value)?{
+            let n=*d.pins.get(terminal).ok_or("unknown drive terminal")?;
+            let name=format!("{id}.{terminal}");
+            if !self.nets[n].drives.contains_key(&name){return Err("drive on input terminal".into())}
+            changes.push((n,name,drive));
         }
-        self.events.borrow_mut().push(self.now,"parameter",id,json!({"key":key}));
-        Ok(())
+        self.settle(self.now,changes,BTreeSet::new());
+        self.events.borrow_mut().push(self.now,"parameter",id,json!({"key":key}));Ok(())
     }
-
-    pub(crate) fn take_events(&mut self)->EventBatch { self.events.borrow_mut().take() }
-    pub(crate) fn event(&mut self,cycle:u64,kind:&'static str,data:Value) {
-        self.events.borrow_mut().push(cycle,kind,"session",data);
-    }
-    pub(crate) fn apply_adc<B:SocBus>(&self,bus:&mut B)->Result<(),String> { self.transport.apply_adc(bus) }
-    pub(crate) fn synchronize<B:SocBus>(&mut self,bus:&B,cycle:u64) {
-        self.advance(cycle);
-        self.transport.sample(bus,cycle);
-        for (&pin,_) in &self.observed {
+    pub(crate) fn unstable(&self)->bool{self.unstable}
+    pub(crate) fn take_events(&mut self)->EventBatch{self.events.borrow_mut().take()}
+    pub(crate) fn event(&mut self,cycle:u64,kind:&'static str,data:Value){self.events.borrow_mut().push(cycle,kind,"session",data);}
+    pub(crate) fn apply_adc<B:SocBus>(&self,bus:&mut B)->Result<(),String>{self.transport.apply_adc(bus)}
+    pub(crate) fn synchronize<B:SocBus>(&mut self,bus:&B,cycle:u64){
+        self.advance(cycle);self.transport.sample(bus,cycle);
+        for (&pin,&n) in &self.gpio{
             let signal=bus.pwm_output(pin);
-            if self.pwm.get(&pin).copied().flatten()==signal {continue}
+            if self.pwm.get(&pin).copied().flatten()==signal{continue}
             self.pwm.insert(pin,signal);
-            for d in self.devices.values_mut() {
-                for (name,dir) in d.model.terminals() {
-                    if *dir==Direction::Input && d.pins.get(*name)==Some(&pin) { d.model.pwm(name,signal); }
-                }
-            }
+            for t in &self.nets[n].listeners{self.devices.get_mut(&t.id).unwrap().model.pwm(&t.name,signal);}
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-
-    pub(crate) fn snapshot(&self)->Value {
+    pub(crate) fn snapshot(&self)->Value{
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();
-        json!({"cycle":self.now,"components":states,"peripherals":self.transport.snapshot()})
+        let nets:BTreeMap<_,_>=self.nets.iter().map(|n|(&n.id,json!({"level":n.level,"endpoints":n.endpoints,"drivers":n.drives}))).collect();
+        json!({"cycle":self.now,"components":states,"peripherals":self.transport.snapshot(),"nets":nets,"unstable":self.unstable})
+    }
+    pub(crate) fn trace_start(&mut self,names:Vec<String>,capacity:usize)->Result<(),String>{
+        self.trace.start(self.now,self.nets.iter().map(|n|(n.id.clone(),n.level)).collect(),names,capacity)
+    }
+    pub(crate) fn trace_stop(&mut self){self.trace.stop(self.now);}
+    pub(crate) fn trace_read(&self)->Value{self.trace.snapshot(self.now)}
+    pub(crate) fn trace_vcd(&self)->String{self.trace.vcd(self.hz,self.now)}
+    pub(crate) fn uart_capture(&mut self,enabled:bool){self.uart_capture=enabled;if enabled{for q in &mut self.uart{q.clear();}self.uart_dropped=[0;3];}}
+    pub(crate) fn uart_read(&mut self,port:u8)->Value{
+        let i=port as usize;let data:Vec<_>=self.uart[i].drain(..).collect();
+        json!({"port":port,"bytes":data,"dropped":std::mem::take(&mut self.uart_dropped[i])})
     }
 }
-
 pub(crate) struct Adapter(pub SharedBoard);
-impl BoardModel for Adapter {
-    fn name(&self) -> &'static str { "pinarium" }
-    fn uses_gpio_waveform(&self) -> bool { true }
-    fn uses_gpio_edges(&self) -> bool { true }
-    fn uses_spi_pins(&self)->bool { self.0.borrow().transport.has_spi() }
-    fn uses_uart_pins(&self)->bool { self.0.borrow().transport.has_uart() }
-    fn i2c_devices(&mut self)->Vec<(u8,u8,Box<dyn esp_periph::i2c::I2cDevice>)> { self.0.borrow().transport.i2c_devices() }
-    fn spi_transfer_pins(&mut self,host:u8,pins:SpiPins,tx:&[u8],rx_len:usize)->Vec<u8> {
-        self.0.borrow_mut().transport.spi_transfer(host,pins,tx,rx_len)
+impl BoardModel for Adapter{
+    fn name(&self)->&'static str{"pinarium"}
+    fn uses_gpio_waveform(&self)->bool{true}
+    fn uses_gpio_edges(&self)->bool{true}
+    fn uses_spi_pins(&self)->bool{self.0.borrow().transport.has_spi()}
+    fn uses_uart_pins(&self)->bool{true}
+    fn i2c_devices(&mut self)->Vec<(u8,u8,Box<dyn esp_periph::i2c::I2cDevice>)>{self.0.borrow().transport.i2c_devices()}
+    fn spi_transfer_pins(&mut self,host:u8,pins:SpiPins,tx:&[u8],rx_len:usize)->Vec<u8>{self.0.borrow_mut().transport.spi_transfer(host,pins,tx,rx_len)}
+    fn uart_tx(&mut self,cycle:u64,route:UartRoute,byte:u8){
+        let mut b=self.0.borrow_mut();let port=route.port;
+        if b.uart_capture&&port<3{if b.uart[port].len()==65536{b.uart[port].pop_front();b.uart_dropped[port]=b.uart_dropped[port].saturating_add(1);}b.uart[port].push_back(byte);}
+        b.transport.uart_tx(cycle,route,byte);
     }
-    fn uart_tx(&mut self,cycle:u64,route:UartRoute,byte:u8) { self.0.borrow_mut().transport.uart_tx(cycle,route,byte); }
-    fn uart_rx(&mut self,cycle:u64)->Vec<UartInput> { self.0.borrow_mut().transport.uart_rx(cycle) }
-    fn rmt_frame(&mut self,pin:u8,bits:&[bool]) { self.0.borrow_mut().transport.rmt_frame(pin,bits); }
-    fn guest_reset(&mut self,cycle:u64,cause:u32) {
-        let mut board=self.0.borrow_mut();
-        board.advance(cycle);
-        let pins:Vec<_>=board.observed.keys().copied().collect();
-        for pin in pins {board.observe(cycle,pin,None);}
-        board.transport.reset(cycle);
-        board.pwm.clear();
-        for d in board.devices.values_mut() {
-            for (name,dir) in d.model.terminals() {
-                if *dir==Direction::Input {d.model.pwm(name,None);}
-            }
-        }
-        board.event(cycle,"guest-reset",json!({"cause":cause}));
+    fn uart_rx(&mut self,cycle:u64)->Vec<UartInput>{self.0.borrow_mut().transport.uart_rx(cycle)}
+    fn rmt_frame(&mut self,pin:u8,bits:&[bool]){self.0.borrow_mut().transport.rmt_frame(pin,bits);}
+    fn guest_reset(&mut self,cycle:u64,cause:u32){
+        let mut b=self.0.borrow_mut();let pins=b.gpio.keys().map(|&p|(p,None)).collect();
+        b.observe_many(cycle,pins);b.transport.reset(cycle);b.pwm.clear();
+        for d in b.devices.values_mut(){for(name,dir)in d.model.terminals(){if dir.receives(){d.model.pwm(name,None);}}}
+        b.event(cycle,"guest-reset",json!({"cause":cause}));
     }
-    fn gpio_waveform_at(&mut self, cycle:u64,routes:PinRoutes<'_>) {
-        let mut board=self.0.borrow_mut();
-        let pins:Vec<_>=board.observed.keys().copied().collect();
-        for pin in pins { board.observe(cycle,pin,routes.software_output(pin)); }
+    fn gpio_waveform_at(&mut self,cycle:u64,routes:PinRoutes<'_>){
+        let mut b=self.0.borrow_mut();
+        let pins=b.gpio.keys().map(|&p|(p,routes.software_output(p))).collect();
+        b.observe_many(cycle,pins);
     }
-    fn input_levels(&self)->Vec<(u8,bool)> { self.0.borrow().driven.iter().map(|(&p,&v)|(p,v)).collect() }
-    fn next_deadline(&self)->Option<u64> {
-        let b=self.0.borrow(); b.pending.first_key_value().map(|(&t,_)|t)
-    }
-    fn advance_to(&mut self,cycle:u64) { self.0.borrow_mut().advance(cycle); }
-    fn take_edges(&mut self)->Vec<BoardEdge> { std::mem::take(&mut self.0.borrow_mut().ready) }
+    fn input_levels(&self)->Vec<(u8,bool)>{self.0.borrow().driven.iter().map(|(&p,&v)|(p,v)).collect()}
+    fn next_deadline(&self)->Option<u64>{self.0.borrow().pending.first_key_value().map(|(&t,_)|t)}
+    fn advance_to(&mut self,cycle:u64){self.0.borrow_mut().advance(cycle);}
+    fn take_edges(&mut self)->Vec<BoardEdge>{std::mem::take(&mut self.0.borrow_mut().ready)}
+    fn released_inputs(&mut self)->Vec<u8>{std::mem::take(&mut self.0.borrow_mut().released).into_iter().collect()}
 }
-
 #[cfg(test)]
-mod tests {
+mod tests{
     use super::*;
     const CIRCUIT:&str=r#"{"board":"esp32-s3","components":[{"id":"sensor","model":{"type":"hc-sr04","distance_cm":50}}],"connections":[["esp32.GPIO4","sensor.TRIG"],["sensor.ECHO","esp32.GPIO5"]]}"#;
-    #[test]
-    fn scheduled_input_returns_to_connected_pin() {
-        let state=Circuit::from_json(CIRCUIT).unwrap().instantiate(1_000_000).unwrap();
-        state.borrow_mut().observe(0,4,Some(true));
-        state.borrow_mut().observe(10,4,Some(false));
-        let mut a=Adapter(state);
-        assert_eq!(a.next_deadline(),Some(210));
-        a.advance_to(209); assert!(a.take_edges().is_empty());
-        a.advance_to(210); assert_eq!(a.take_edges(),vec![BoardEdge{cycle:210,pin:5,level:true}]);
-        a.advance_to(3125); assert_eq!(a.take_edges(),vec![BoardEdge{cycle:3125,pin:5,level:false}]);
+    #[test]fn scheduled_input_returns_to_connected_pin(){
+        let b=Circuit::from_json(CIRCUIT).unwrap().instantiate(1_000_000).unwrap();
+        b.borrow_mut().observe_many(0,vec![(4,Some(true))]);
+        b.borrow_mut().observe_many(10,vec![(4,Some(false))]);
+        let mut a=Adapter(b);assert_eq!(a.next_deadline(),Some(210));
+        a.advance_to(209);assert!(a.take_edges().is_empty());
+        a.advance_to(210);assert_eq!(a.take_edges(),vec![BoardEdge{cycle:210,pin:5,level:true}]);
+        a.advance_to(3125);assert_eq!(a.take_edges(),vec![BoardEdge{cycle:3125,pin:5,level:false}]);
     }
-    #[test]
-    fn chip_specific_pin_validation() {
+    #[test]fn chip_specific_pin_validation(){
         let led=|board:&str,pin:u8|json!({"board":board,"components":[{"id":"led","model":{"type":"led"}}],"connections":[[format!("esp32.GPIO{pin}"),"led.IN"]]}).to_string();
         assert!(Circuit::from_json(&led("esp32",34)).unwrap().instantiate(1_000_000).is_err());
         assert!(Circuit::from_json(&led("esp32-c3",22)).unwrap().instantiate(1_000_000).is_err());
         assert!(Circuit::from_json(&led("esp32-c6",22)).unwrap().instantiate(1_000_000).is_ok());
         assert!(Circuit::from_json(&led("esp32-s3",46)).unwrap().instantiate(1_000_000).is_err());
     }
-    #[test]
-    fn rejects_duplicate_driver_and_invalid_pin() {
-        let bad=CIRCUIT.replace("GPIO4","GPIO23");
-        assert!(Circuit::from_json(&bad).unwrap().instantiate(1_000_000).is_err());
-        let bad=r#"{"board":"esp32-s3","components":[{"id":"a","model":{"type":"button"}},{"id":"b","model":{"type":"button"}}],"connections":[["esp32.GPIO5","a.OUT"],["esp32.GPIO5","b.OUT"]]}"#;
-        assert!(Circuit::from_json(bad).unwrap().instantiate(1_000_000).is_err());
+    #[test]fn direct_connections_pull_and_conflict(){
+        let b=Circuit::from_json(r#"{"board":"esp32-s3","components":[{"id":"a","model":{"type":"digital-io","drive":"high"}},{"id":"b","model":{"type":"digital-io","drive":"high-z"}},{"id":"led","model":{"type":"led"}}],"connections":[["a.IO","led.IN"],["b.IO","led.IN"]],"nets":[{"id":"bus","endpoints":["a.IO","b.IO"],"pull":"up","open_drain":["a.IO"]}]}"#).unwrap().instantiate(1_000_000).unwrap();
+        let mut b=b.borrow_mut();assert_eq!(b.snapshot()["components"]["led"]["on"],true);
+        b.configure("a","drive",json!("low")).unwrap();assert_eq!(b.snapshot()["nets"]["bus"]["level"],"low");
+        b.configure("b","drive",json!("high")).unwrap();assert_eq!(b.snapshot()["nets"]["bus"]["level"],"conflict");
+        b.configure("a","drive",json!("high-z")).unwrap();assert_eq!(b.snapshot()["components"]["led"]["on"],true);
     }
+    #[test]fn mcu_external_release(){
+        let b=Circuit::from_json(r#"{"board":"esp32-s3","components":[{"id":"io","model":{"type":"digital-io","drive":"low"}}],"connections":[["io.IO","esp32.GPIO4"]]}"#).unwrap().instantiate(1_000_000).unwrap();
+        let mut a=Adapter(b.clone());assert_eq!(a.input_levels(),vec![(4,false)]);
+        b.borrow_mut().configure("io","drive",json!("high-z")).unwrap();assert_eq!(a.released_inputs(),vec![4]);assert!(a.input_levels().is_empty());
+    }
+    #[test]fn invalid_pin_rejected(){let bad=CIRCUIT.replace("GPIO4","GPIO23");assert!(Circuit::from_json(&bad).unwrap().instantiate(1_000_000).is_err());}
 }

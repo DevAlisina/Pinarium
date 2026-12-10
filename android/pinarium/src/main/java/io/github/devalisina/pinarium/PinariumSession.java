@@ -8,7 +8,7 @@ import java.util.Objects;
  * same thread. For Android applications, use a dedicated worker thread.
  */
 public final class PinariumSession implements AutoCloseable {
-    public enum RunResult { BUDGET_REACHED, HALTED, RESET_REQUESTED }
+    public enum RunResult { BUDGET_REACHED, HALTED, RESET_REQUESTED, DEBUG_PAUSED }
 
     public static final class Clock {
         public final long cycles;
@@ -87,6 +87,7 @@ public final class PinariumSession implements AutoCloseable {
             case 0: return RunResult.BUDGET_REACHED;
             case 1: return RunResult.HALTED;
             case 2: return RunResult.RESET_REQUESTED;
+            case 3: return RunResult.DEBUG_PAUSED;
             default: throw new AssertionError("Unexpected native run status");
         }
     }
@@ -106,6 +107,9 @@ public final class PinariumSession implements AutoCloseable {
     public void setParameter(String componentId, String parameter, String jsonValue) {
         NativeBridge.setParameter(requireOpen(), utf8(componentId), utf8(parameter), utf8(jsonValue));
     }
+
+    /** Execute a debugger request and return its JSON result. */
+    public String debug(String requestJson) { return text(NativeBridge.debug(requireOpen(), utf8(requestJson))); }
 
     public String snapshot() { return text(NativeBridge.snapshot(requireOpen())); }
     public String capabilities() { return text(NativeBridge.capabilities(requireOpen())); }

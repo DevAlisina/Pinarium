@@ -249,3 +249,16 @@ JNI_METHOD(jbyteArray, audioSnapshot)(JNIEnv *env, jclass cls, jlong h, jlongArr
     }
     return result;
 }
+
+JNI_METHOD(jbyteArray, debug)(JNIEnv *env, jclass cls, jlong h, jbyteArray request) {
+    UNUSED(cls);
+    char *input = cstring(env, request);
+    if (!input) return NULL;
+    char *result = NULL;
+    int status = pn_debug(session(h), input, &result);
+    free(input);
+    if (!checked(env, session(h), status)) return NULL;
+    jbyteArray bytes = byte_array(env, result, strlen(result));
+    pn_free_string(result);
+    return bytes;
+}

@@ -3,11 +3,12 @@ use crate::backend::{Backend, Chip};
 use crate::{ComponentRegistry, DeviceRegistry};
 use crate::events::EventBatch;
 use esp_soc::Stop;
+use crate::debug::Request;
 use serde::{Serialize};
 use serde_json::{json,Value};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunState { BudgetReached, Halted, ResetRequested, Stopped(String) }
+pub enum RunState { BudgetReached, Halted, ResetRequested, DebugPaused, Stopped(String) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all="kebab-case")]
@@ -83,16 +84,20 @@ impl Session {
     }
     pub fn run(&mut self,budget:u64)->Result<RunState,String>{
         if self.state!=SessionState::Ready || budget==0 {return Err("session is not runnable or budget is zero".into());}
-        let result=match self.machine.run(budget) {
+        let mut result=match self.machine.run(budget) {
             Stop::MaxInsns=>RunState::BudgetReached,
             Stop::Halted=>RunState::Halted,
             Stop::SwReset=>RunState::ResetRequested,
+            Stop::Breakpoint(pc)=>{self.board.borrow_mut().event(self.cycle(),"breakpoint",json!({"pc":pc}));RunState::DebugPaused},
+            Stop::Watch(address,old,new)=>{self.board.borrow_mut().event(self.cycle(),"watchpoint",json!({"address":address,"old":old,"new":new}));RunState::DebugPaused},
             other=>RunState::Stopped(format!("{other:?}")),
         };
         self.machine.synchronize(&mut self.board.borrow_mut());
+        if self.board.borrow().unstable(){result=RunState::Stopped("digital net failed to settle".into());}
         match &result {
             RunState::BudgetReached=>{},
             RunState::Halted=>self.set_state(SessionState::Halted),
+            RunState::DebugPaused=>self.set_state(SessionState::Paused),
             RunState::ResetRequested=>self.set_state(SessionState::ResetRequested),
             RunState::Stopped(reason)=>{
                 self.set_state(SessionState::Faulted);
@@ -121,12 +126,39 @@ impl Session {
     pub fn capabilities(&self)->Value {
         let mut caps=self.chip.capabilities();
         caps["abi"]=json!(1);
+        caps["debug"]=json!({"logic_trace":true,"breakpoints":true,"word_watchpoints":true,"registers":true,"memory_words":true,"uart_tx_capture":true,"trace_max_samples":65536});
+        caps["signal_nets"]=json!(true);
         caps["supported_boards"]=json!(Chip::ALL.map(Chip::name));
         caps["component_models"]=json!(self.component_models);
         caps["peripheral_models"]=json!(self.peripheral_models);
         caps["event_capacity"]=json!(1024);
         caps["flash_bytes"]=json!(self.machine.flash_len());
         caps
+    }
+    /// Execute a debugger request on the session owner thread.
+    pub fn debug(&mut self,request:Request)->Result<Value,String>{
+        let ok=json!({"ok":true});
+        match request {
+            Request::TraceStart{nets,capacity}=>{self.board.borrow_mut().trace_start(nets,capacity)?;Ok(ok)},
+            Request::TraceStop=>{self.board.borrow_mut().trace_stop();Ok(ok)},
+            Request::TraceRead=>Ok(self.board.borrow().trace_read()),
+            Request::TraceVcd=>Ok(json!({"vcd":self.board.borrow().trace_vcd()})),
+            Request::Breakpoints{mut addresses}=>{
+                if addresses.len()>256{return Err("at most 256 breakpoints".into())}
+                addresses.sort_unstable();addresses.dedup();self.machine.breakpoints(addresses);Ok(ok)
+            },
+            Request::Watchpoints{mut addresses}=>{
+                if addresses.len()>64||addresses.iter().any(|a|a%4!=0){return Err("at most 64 aligned word watchpoints".into())}
+                addresses.sort_unstable();addresses.dedup();self.machine.watchpoints(addresses)?;Ok(ok)
+            },
+            Request::Registers=>Ok(json!({"registers":self.machine.registers()})),
+            Request::Memory{address,words}=>{
+                if address%4!=0||!(1..=256).contains(&words)||address.checked_add(((words-1)*4)as u32).is_none(){return Err("memory requires 1..256 aligned words".into())}
+                Ok(json!({"memory":self.machine.memory(address,words)}))
+            },
+            Request::UartCapture{enabled}=>{self.board.borrow_mut().uart_capture(enabled);Ok(ok)},
+            Request::UartRead{port}=>{if !self.chip.uart_ports().contains(&port){return Err("invalid UART controller".into())}Ok(self.board.borrow_mut().uart_read(port))}
+        }
     }
     pub fn take_uart(&mut self)->Vec<u8>{ self.machine.take_uart() }
     pub fn send_uart(&mut self,port:usize,data:&[u8])->Result<usize,String>{

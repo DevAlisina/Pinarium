@@ -28,6 +28,10 @@ public final class HostSmoke {
             require(s.snapshot().contains("\"pressed\":true"), "Configuration");
             require(s.takeEvents().contains("parameter"), "Event queue");
             require(s.takeUart().length == 0, "UART drain");
+            require(s.debug("{\"op\":\"trace-start\",\"capacity\":16}").contains("true"), "Trace start");
+            s.setParameter("کلید","pressed","false");
+            require(s.debug("{\"op\":\"trace-read\"}").contains("\"level\":\"low\""), "Trace transition");
+            require(s.debug("{\"op\":\"trace-vcd\"}").contains("$enddefinitions"), "VCD");
             require(s.audioSnapshot().pcm().length == 0, "PCM snapshot");
             expect(PinariumException.class, s::boot);
             expect(IllegalArgumentException.class, () -> s.run(0));

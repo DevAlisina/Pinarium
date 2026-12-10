@@ -17,6 +17,7 @@ final class Catalog {
     private static void peripheral(String n,String b,int a,String d,String p){entries.put(n,new Entry(n,b,"",a,d,p));}
     static {
         digital("led","IN","{}","");
+        digital("digital-io","IO","{\"drive\":\"high-z\"}","drive");
         digital("button","OUT","{\"pressed\":false}","pressed");
         digital("hc-sr04","TRIG ECHO","{\"distance_cm\":50}","distance_cm");
         digital("sg90","PWM","{}","");
@@ -94,6 +95,14 @@ final class Catalog {
         for(String k:new String[]{"components","peripherals"}){
             JSONArray arr=array(c,k);
             for(int i=arr.length()-1;i>=0;i--)if(id.equals(arr.getJSONObject(i).optString("id")))arr.remove(i);
+        }
+        JSONArray nets=c.optJSONArray("nets");
+        if(nets!=null)for(int i=nets.length()-1;i>=0;i--){
+            JSONObject net=nets.getJSONObject(i);JSONArray ends=net.getJSONArray("endpoints");
+            JSONArray drains=net.optJSONArray("open_drain");
+            for(int j=ends.length()-1;j>=0;j--)if(ends.optString(j).startsWith(id+"."))ends.remove(j);
+            if(drains!=null)for(int j=drains.length()-1;j>=0;j--)if(drains.optString(j).startsWith(id+"."))drains.remove(j);
+            if(ends.length()==0)nets.remove(i);
         }
         JSONArray wires=array(c,"connections");
         for(int i=wires.length()-1;i>=0;i--){

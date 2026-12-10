@@ -181,7 +181,7 @@ final class SimulationWorker {
         pumpPcm();
         PinariumSession.RunResult result=session.run(steps);
         if(result==PinariumSession.RunResult.BUDGET_REACHED){session.pause();mode="paused";}
-        else mode=result==PinariumSession.RunResult.HALTED?"halted":"reset-requested";
+        else mode=result==PinariumSession.RunResult.DEBUG_PAUSED?"paused":result==PinariumSession.RunResult.HALTED?"halted":"reset-requested";
         report("Step result: "+result.name());
     }); }
     void clearLogs(){submit(()->{uart.setLength(0);events.setLength(0);report("");});}
@@ -229,6 +229,7 @@ final class SimulationWorker {
         pcmOffset+=accepted*2;
         if(pcmOffset==pcmInput.length){pcmInput=null;pcmOffset=0;}
     }
+    void debug(String request,Result<String> callback){query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.debug(request);},callback);}
     void audio(Result<PinariumSession.AudioSnapshot> callback){
         query(()->{if(session==null)throw new IllegalStateException("Start a session first");return session.audioSnapshot();},callback);
     }
@@ -257,7 +258,7 @@ final class SimulationWorker {
             pumpPcm();
             PinariumSession.RunResult result = session.run(budget);
             if (result != PinariumSession.RunResult.BUDGET_REACHED) {
-                mode = result == PinariumSession.RunResult.HALTED ? "halted" : "reset-requested";
+                mode = result == PinariumSession.RunResult.DEBUG_PAUSED ? "paused" : result == PinariumSession.RunResult.HALTED ? "halted" : "reset-requested";
                 report(result.name());
                 return;
             }

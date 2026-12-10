@@ -4,7 +4,7 @@ Build the library with `cargo build --release` and run its tests with `cargo tes
 
 ## Circuit configuration
 
-A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Each terminal is connected once. Digital inputs can share a GPIO, and GPIO outputs have a single external driver. Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
+A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Connections form undirected digital nets, including component-to-component links. Named nets specify pulls and open-drain drivers. See [signal networks and debugging](debug.md). Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
 
 | Digital model | Terminals | Parameters |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ A circuit selects a [supported microcontroller](targets.md) and specifies digita
 | sg90 | PWM | |
 | tb6612fng | STBY, AIN1, AIN2, PWMA, BIN1, BIN2, PWMB | |
 
-GPIO uses ideal digital levels. SG90 and TB6612FNG accept software-driven signals and hardware PWM observations. The servo uses nominal 1–2 ms pulses; motor state describes logical drive and duty.
+GPIO uses ideal digital levels with high-impedance and conflict resolution. SG90 and TB6612FNG accept software-driven signals and hardware PWM observations. The servo uses nominal 1–2 ms pulses; motor state describes logical drive and duty.
 
 A peripheral entry contains an ID, a typed connection and an optional model configuration. The connection determines the default model.
 

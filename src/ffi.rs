@@ -60,7 +60,7 @@ pub extern "C" fn pn_boot(h:*mut Handle)->i32{guarded(h,|h|{h.session.boot()?;Ok
 pub extern "C" fn pn_run(h:*mut Handle,budget:u64)->i32{
     guarded(h,|h|match h.session.run(budget)?{
         RunState::BudgetReached=>Ok(0),RunState::Halted=>Ok(1),
-        RunState::ResetRequested=>Ok(2),RunState::Stopped(e)=>Err(e),
+        RunState::ResetRequested=>Ok(2),RunState::DebugPaused=>Ok(3),RunState::Stopped(e)=>Err(e),
     })
 }
 #[no_mangle]
@@ -131,4 +131,11 @@ pub unsafe extern "C" fn pn_audio_snapshot(h:*mut Handle,out:*mut *mut u8,len:*m
         let data:Box<[u8]>=samples.iter().flat_map(|sample|sample.to_le_bytes()).collect::<Vec<_>>().into_boxed_slice();
         *rate=hz;*frames=total;*len=data.len();*out=if data.is_empty(){ptr::null_mut()}else{Box::into_raw(data) as *mut u8};Ok(0)
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pn_debug(h:*mut Handle,request:*const c_char,out:*mut *mut c_char)->i32{
+    guarded(h,|h|{if out.is_null(){return Err("null output pointer".into())}
+        let request=serde_json::from_str(string(request)?).map_err(|e|e.to_string())?;
+        *out=cstring(&h.session.debug(request)?.to_string()).into_raw();Ok(0)})
 }

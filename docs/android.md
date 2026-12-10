@@ -4,15 +4,15 @@ Pinarium Android provides a Java API backed by the native Pinarium C ABI. The AA
 
 ## Installation
 
-Download `pinarium-android-0.3.0.aar` from the [GitHub release](https://github.com/DevAlisina/Pinarium/releases), place it in the application's `libs/` directory and add:
+Download `pinarium-android-0.4.0.aar` from the [GitHub release](https://github.com/DevAlisina/Pinarium/releases), place it in the application's `libs/` directory and add:
 
 ```kotlin
 dependencies {
-    implementation(files("libs/pinarium-android-0.3.0.aar"))
+    implementation(files("libs/pinarium-android-0.4.0.aar"))
 }
 ```
 
-A Maven-layout distribution is available as a ZIP in the same release. Extract it to a directory, add that directory as a Maven repository in Gradle settings, then declare `implementation("io.github.devalisina:pinarium-android:0.3.0")`.
+A Maven-layout distribution is available as a ZIP in the same release. Extract it to a directory, add that directory as a Maven repository in Gradle settings, then declare `implementation("io.github.devalisina:pinarium-android:0.4.0")`.
 
 ## Usage
 
@@ -42,6 +42,7 @@ Flash offsets must match the firmware's generated flash layout. The circuit's bo
 | loadRom, writeFlash, boot | Firmware initialization |
 | run, pause, resume, stop, reset | Execution control |
 | clock, capabilities, snapshot | Simulation state |
+| debug | Signal capture, CPU debugger and UART TX observation |
 | setParameter, takeEvents | Component control and event retrieval |
 | sendUart, takeUart | UART I/O |
 | pushPcm, audioSnapshot | PCM input and captured audio |

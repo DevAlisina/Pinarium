@@ -16,7 +16,8 @@ pub enum ModelConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction { Input, Output }
+pub enum Direction { Input, Output, Bidirectional }
+impl Direction { pub fn receives(self)->bool{self!=Self::Output} pub fn drives(self)->bool{self!=Self::Input} }
 
 pub type Transition = (u64, &'static str, bool);
 
@@ -24,6 +25,11 @@ pub trait Component {
     fn terminals(&self) -> &'static [(&'static str, Direction)];
     fn receive(&mut self, terminal: &str, cycle: u64, level: bool, hz: u64) -> Vec<Transition>;
     fn state(&self) -> Value;
+    fn receive_signal(&mut self,terminal:&str,cycle:u64,level:crate::signal::Level,hz:u64)->Vec<(u64,&'static str,crate::signal::Drive)>{
+        match level.boolean(){Some(v)=>self.receive(terminal,cycle,v,hz).into_iter().map(|(t,p,b)|(t,p,b.into())).collect(),None=>{self.disconnected(terminal);Vec::new()}}
+    }
+    fn initial_drives(&self)->Vec<(&'static str,crate::signal::Drive)>{self.initial_outputs().into_iter().map(|(p,v)|(p,v.into())).collect()}
+    fn configure_signal(&mut self,key:&str,value:Value)->Result<Vec<(&'static str,crate::signal::Drive)>,String>{Ok(self.configure(key,value)?.into_iter().map(|(p,v)|(p,v.into())).collect())}
     fn pwm(&mut self, _terminal: &str, _signal: Option<(f64, u32)>) {}
     fn disconnected(&mut self, _terminal: &str) {}
     fn initial_outputs(&self) -> Vec<(&'static str, bool)> { Vec::new() }
@@ -44,6 +50,7 @@ impl Default for ComponentRegistry {
             }).expect("unique built-in model");
         }
         crate::models::digital::register(&mut registry);
+        registry.register("digital-io",crate::signal::digital_io).expect("unique model");
         registry
     }
 }

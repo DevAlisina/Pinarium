@@ -7,6 +7,7 @@ Models are selected by the `type` field in a component or peripheral model objec
 | Model | Terminals | Configuration / runtime parameter | State |
 | --- | --- | --- | --- |
 | led | IN | — | on |
+| digital-io | IO (bidirectional) | drive: low, high, high-z | drive, resolved level |
 | button | OUT | pressed | pressed |
 | hc-sr04 | TRIG, ECHO | distance_cm | distance_cm |
 | sg90 | PWM | — | angle_deg |

@@ -1,0 +1,6 @@
+{
+  "board":"esp32-s3",
+  "components":[{"id":"probe","model":{"type":"digital-io","drive":"high-z"}},{"id":"led","model":{"type":"led"}}],
+  "connections":[],
+  "nets":[{"id":"signal","endpoints":["esp32.GPIO4","probe.IO","led.IN"],"pull":"up","open_drain":["probe.IO"]}]
+}

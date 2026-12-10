@@ -1,5 +1,7 @@
 pub mod backend;
 pub mod circuit;
+pub mod signal;
+pub mod debug;
 pub mod components;
 pub mod session;
 pub mod transport;

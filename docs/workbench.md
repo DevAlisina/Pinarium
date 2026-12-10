@@ -29,3 +29,7 @@ After building the Android SDK, run from `android/`:
 ```
 
 Use `-PpinariumAar=/absolute/path/to/pinarium.aar` to consume a packaged SDK and `-PpinariumDemo=/absolute/path/to/assets` for optional demo assets containing demo/circuit.json, demo/rom.elf, demo/bootloader.bin, demo/partition-table.bin and demo/app.bin.
+
+## Debugger
+
+The Debug menu configures net capture, displays waveforms and exports VCD, manages PC breakpoints and aligned word-change watchpoints, displays registers and memory, and reads per-controller UART TX writes. Edit explicit named nets in the circuit JSON editor. A debug stop pauses execution; remove the matching PC breakpoint before resuming past it.

@@ -1,12 +1,13 @@
 [package]
 name = "pinarium"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+emu-core = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp32 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp32c3 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }
 esp32c6 = { git = "https://github.com/mikroverk/esp32sim", rev = "dbd421aef19322325c9a2def1774826ffce27e1b" }

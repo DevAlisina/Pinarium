@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 typedef struct pn_session pn_session;
-enum { PN_OK = 0, PN_HALTED = 1, PN_RESET_REQUESTED = 2, PN_ERROR = -1 };
+enum { PN_OK = 0, PN_HALTED = 1, PN_RESET_REQUESTED = 2, PN_DEBUG_PAUSED = 3, PN_ERROR = -1 };
 
 uint32_t pn_abi_version(void);
 /* A session and its returned error pointer are local to the creating thread.
@@ -39,6 +39,8 @@ int32_t pn_push_pcm(pn_session *session, uint32_t port, const int16_t *data, siz
 /* Snapshot of the captured mono PCM tail, signed 16-bit little endian.
  * size is in bytes; total_frames includes discarded samples. */
 int32_t pn_audio_snapshot(pn_session *session, uint8_t **out_data, size_t *size, uint32_t *rate, uint64_t *total_frames);
+/* Debug request and result JSON; release result with pn_free_string. */
+int32_t pn_debug(pn_session *session, const char *request_json, char **out_json);
 void pn_free_string(char *value);
 void pn_free_bytes(uint8_t *data, size_t size);
 

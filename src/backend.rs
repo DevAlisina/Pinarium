@@ -1,6 +1,8 @@
 //! Chip profiles and the emulator dispatch boundary.
 use crate::circuit::{Adapter, SharedBoard, VirtualBoard};
 use esp_soc::{Machine, Soc, SocBus, Stop};
+use emu_core::Bus;
+use esp_soc::observers::{Breakpoints,Watch};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -153,6 +155,10 @@ pub(crate) trait Backend {
     fn send_uart(&mut self, port: usize, data: &[u8]) -> usize;
     fn push_pcm(&mut self, port: usize, frames: &[[i16;2]]) -> Result<usize,String>;
     fn audio(&self) -> (&[i16],u32,u64);
+    fn breakpoints(&mut self,addresses:Vec<u32>);
+    fn watchpoints(&mut self,addresses:Vec<u32>)->Result<(),String>;
+    fn registers(&self)->String;
+    fn memory(&mut self,address:u32,words:usize)->String;
 }
 
 impl<S: Soc> Backend for Machine<S> {
@@ -188,6 +194,13 @@ impl<S: Soc> Backend for Machine<S> {
         let input=self.bus.i2s_input(port).ok_or("invalid I2S controller")?;
         Ok(input.push(frames))
     }
+    fn breakpoints(&mut self,addresses:Vec<u32>){self.remove_observer("breakpoints");if !addresses.is_empty(){self.add_observer(Box::new(Breakpoints{pcs:addresses}));}}
+    fn watchpoints(&mut self,addresses:Vec<u32>)->Result<(),String>{
+        let mut watches=Vec::new();for addr in addresses{let value=self.bus.read32_unpriced(addr).map_err(|_|format!("cannot read watch address {addr:#x}"))?;watches.push(Watch{addr,value});}
+        self.remove_observer("watch");for watch in watches{self.add_observer(Box::new(watch));}Ok(())
+    }
+    fn registers(&self)->String{self.dump_regs()}
+    fn memory(&mut self,address:u32,words:usize)->String{self.peek(address,words)}
     fn audio(&self) -> (&[i16],u32,u64) {
         let (samples,rate)=self.bus.audio();
         (samples,rate,self.bus.audio_frames())

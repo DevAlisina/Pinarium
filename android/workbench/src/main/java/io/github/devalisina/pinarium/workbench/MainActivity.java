@@ -27,7 +27,7 @@ import java.util.Arrays;
 
 public final class MainActivity extends Activity {
     private static final String[] BOARDS = {"esp32-s3", "esp32", "esp32-c3", "esp32-c6"};
-    private static final int PICK_ROM = 10, PICK_IMAGE = 11, OPEN_JSON = 12, SAVE_JSON = 13, PICK_PCM = 14, SAVE_WAV = 15;
+    private static final int PICK_ROM = 10, PICK_IMAGE = 11, OPEN_JSON = 12, SAVE_JSON = 13, PICK_PCM = 14, SAVE_WAV = 15, SAVE_VCD = 16;
     private static final String INITIAL = "{\n  \"board\": \"esp32-s3\",\n  \"components\": [],\n  \"connections\": []\n}";
     private final List<FlashRow> images = new ArrayList<>();
     private SimulationWorker worker;
@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private int pcmPort;
     private PinariumSession.AudioSnapshot capture;
     private android.media.MediaPlayer player;
+    private String vcdExport="";
+    private Button debugButton;
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
     private LinearLayout vertical() {
@@ -223,7 +225,7 @@ public final class MainActivity extends Activity {
         equal(actions, parameter); equal(actions, send); monitor.addView(actions);
         LinearLayout extra=horizontal();
         audio=button("Audio / PCM",v->audioDialog());
-        equal(extra,audio);equal(extra,button("Clear logs",v->worker.clearLogs()));
+        equal(extra,audio);debugButton=button("Debug",v->debugMenu());equal(extra,debugButton);equal(extra,button("Clear logs",v->worker.clearLogs()));
         monitor.addView(extra);
         devicePane=vertical();
         deviceSelect=spinner(new String[]{"No devices"});
@@ -333,7 +335,7 @@ public final class MainActivity extends Activity {
         pause.setText(paused ? "Resume" : "Pause");
         reset.setEnabled(!busy && !idle); stop.setEnabled(!busy && !idle && !"stopped".equals(mode));
         step.setEnabled(!busy&&paused); closeGuest.setEnabled(!busy&&!idle);
-        deviceEdit.setEnabled(idle);validate.setEnabled(idle);audio.setEnabled(!busy&&!idle);
+        deviceEdit.setEnabled(idle);validate.setEnabled(idle);audio.setEnabled(!busy&&!idle);debugButton.setEnabled(!busy&&!idle);
         demo.setEnabled(idle); chip.setEnabled(idle); romButton.setEnabled(idle); addImage.setEnabled(idle);
         editor.setEnabled(idle);
         for (FlashRow row : images) { row.offset.setEnabled(idle); row.choose.setEnabled(idle); row.remove.setEnabled(idle); }
@@ -394,6 +396,7 @@ public final class MainActivity extends Activity {
         Uri uri = data.getData();
         try {
             if(request==PICK_PCM){worker.queuePcm(pcmPort,uri,(value,error)->notice(error==null?value:error));return;}
+            if(request==SAVE_VCD){final byte[] bytes=vcdExport.getBytes(StandardCharsets.UTF_8);new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open VCD output");out.write(bytes);runOnUiThread(()->notice("VCD exported"));}catch(Exception e){runOnUiThread(()->notice(e.getMessage()));}},"vcd-export").start();return;}
             if(request==SAVE_WAV){if(capture!=null)worker.saveAudio(uri,capture,(value,error)->notice(error==null?value:error));return;}
             if (request == SAVE_JSON) {
                 final byte[] bytes=editor.getText().toString().getBytes(StandardCharsets.UTF_8);
@@ -582,6 +585,7 @@ public final class MainActivity extends Activity {
             if(current instanceof Boolean){
                 new AlertDialog.Builder(this).setTitle(id+" · "+key).setItems(new String[]{"false","true"},(dlg,pos)->worker.setParameter(id,key,pos==0?"false":"true")).show();return;
             }
+            if(key.equals("drive")){String[] drives={"low","high","high-z"};new AlertDialog.Builder(this).setTitle("Drive state").setItems(drives,(dlg,pos)->worker.setParameter(id,key,JSONObject.quote(drives[pos]))).show();return;}
             if(key.equals("step")){
                 new AlertDialog.Builder(this).setTitle("Encoder transition").setItems(new String[]{"−1","+1"},(dlg,pos)->worker.setParameter(id,key,pos==0?"-1":"1")).show();return;
             }
@@ -646,6 +650,41 @@ public final class MainActivity extends Activity {
         }catch(Exception e){releasePlayer();notice(e.getMessage());}
     }
 
+    private void debugMenu(){
+        String[] options={"Start logic capture","Stop logic capture","View waveforms","Export VCD","Set breakpoints","Set word watchpoints","CPU registers","Read memory words","Enable UART TX capture","Read UART TX bytes","Disable UART TX capture"};
+        new AlertDialog.Builder(this).setTitle("Debugger").setItems(options,(d,i)->{
+            switch(i){
+                case 0: debugInput("Trace net names (empty = all)","",text->{JSONArray names=new JSONArray();for(String name:text.split(","))if(!name.trim().isEmpty())names.put(name.trim());debugRequest(new JSONObject().put("op","trace-start").put("nets",names).put("capacity",32768),false);});break;
+                case 1: debugSimple("trace-stop",false);break;
+                case 2: worker.debug("{\"op\":\"trace-read\"}",(value,error)->{if(error!=null){notice(error);return;}try{JSONObject data=new JSONObject(value);WaveformView wave=new WaveformView(this,data);LinearLayout panel=vertical();panel.addView(label("Cycles "+data.optLong("start_cycle")+"–"+data.optLong("end_cycle")+(data.optBoolean("overflow")?" · capacity reached":"")));panel.addView(wave,new LinearLayout.LayoutParams(-1,-2));new AlertDialog.Builder(this).setTitle("Logic capture").setView(scroll(panel)).setPositiveButton("Close",null).show();}catch(Exception e){notice(e.getMessage());}});break;
+                case 3: worker.debug("{\"op\":\"trace-vcd\"}",(value,error)->{if(error!=null){notice(error);return;}try{vcdExport=new JSONObject(value).getString("vcd");Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"pinarium.vcd");startActivityForResult(intent,SAVE_VCD);}catch(Exception e){notice(e.getMessage());}});break;
+                case 4: case 5: debugInput("Addresses, comma separated (empty clears)","",text->{JSONArray addresses=new JSONArray();for(String item:text.split(","))if(!item.trim().isEmpty())addresses.put(address(item));debugRequest(new JSONObject().put("op",i==4?"breakpoints":"watchpoints").put("addresses",addresses),false);});break;
+                case 6: debugSimple("registers",true);break;
+                case 7: debugInput("Aligned address, word count","0x0,16",text->{String[] parts=text.split(",");if(parts.length!=2)throw new IllegalArgumentException("Enter address,count");debugRequest(new JSONObject().put("op","memory").put("address",address(parts[0])).put("words",Integer.parseInt(parts[1].trim())),true);});break;
+                case 8: case 10: try{debugRequest(new JSONObject().put("op","uart-capture").put("enabled",i==8),false);}catch(Exception e){notice(e.getMessage());}break;
+                case 9: String[] choices=ports("uart_ports");new AlertDialog.Builder(this).setTitle("UART TX FIFO writes").setItems(choices,(dialog,pos)->{try{debugRequest(new JSONObject().put("op","uart-read").put("port",Integer.parseInt(choices[pos])),true);}catch(Exception e){notice(e.getMessage());}}).show();break;
+            }
+        }).setNegativeButton("Close",null).show();
+    }
+    private interface DebugInput{void accept(String text)throws Exception;}
+    private void debugInput(String title,String initial,DebugInput action){
+        EditText field=field(title,initial,true);
+        new AlertDialog.Builder(this).setTitle(title).setView(field).setPositiveButton("Apply",(d,w)->{try{action.accept(field.getText().toString());}catch(Exception e){notice(e.getMessage());}}).setNegativeButton("Cancel",null).show();
+    }
+    private static long address(String input){long value=offset(input);if(value>0xffffffffL)throw new IllegalArgumentException("32-bit address required");return value;}
+    private void debugSimple(String op,boolean display){try{debugRequest(new JSONObject().put("op",op),display);}catch(Exception e){notice(e.getMessage());}}
+    private void debugRequest(JSONObject request,boolean display){
+        worker.debug(request.toString(),(value,error)->{
+            if(error!=null){notice(error);return;}
+            if(!display){notice("Debugger: "+request.optString("op"));return;}
+            try{
+                JSONObject result=new JSONObject(value);String message=result.optString("registers",result.optString("memory",pretty(result)));
+                if(result.has("bytes")){JSONArray bytes=result.getJSONArray("bytes");StringBuilder hex=new StringBuilder();for(int i=0;i<bytes.length();i++){hex.append(String.format(java.util.Locale.ROOT,"%02X ",bytes.getInt(i)));if(i%16==15)hex.append('\n');}message="Dropped: "+result.optLong("dropped")+"\n"+hex;}
+                TextView text=label(message);text.setTypeface(Typeface.MONOSPACE);text.setTextIsSelectable(true);
+                new AlertDialog.Builder(this).setTitle(request.optString("op")).setView(scroll(text)).setPositiveButton("Close",null).show();
+            }catch(Exception e){notice(e.getMessage());}
+        });
+    }
     private void restoreDraft() {
         editor.setText(getPreferences(MODE_PRIVATE).getString("circuit",INITIAL));
         syncChip();
