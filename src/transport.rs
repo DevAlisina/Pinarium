@@ -44,6 +44,8 @@ pub trait PeripheralModel {
     fn sample_adc(&mut self, _generation: u64, _raw: u16) {}
     fn sample_pwm(&mut self, _signal: Option<(f64, u32)>) {}
     fn guest_reset(&mut self) {}
+    fn uses_clock(&self) -> bool { false }
+    fn advance_to(&mut self, _cycle: u64) {}
 }
 
 type Factory = Box<dyn Fn(&Connection, Value) -> Result<Box<dyn PeripheralModel>, String>>;
@@ -54,6 +56,7 @@ impl Default for DeviceRegistry {
         for name in ["register-bank", "spi-exchange", "uart-endpoint", "rmt-capture", "adc-source", "pwm-monitor"] {
             registry.register(name, builtin).expect("unique built-in model");
         }
+        crate::models::peripheral::register(&mut registry);
         registry
     }
 }
@@ -63,7 +66,7 @@ impl DeviceRegistry {
         self.factories.insert(name.into(), Box::new(factory)); Ok(())
     }
     pub fn names(&self) -> Vec<&str> { self.factories.keys().map(String::as_str).collect() }
-    fn create(&self, connection: &Connection, config: Value) -> Result<Box<dyn PeripheralModel>, String> {
+    pub fn create(&self, connection: &Connection, config: Value) -> Result<Box<dyn PeripheralModel>, String> {
         let config = if config.is_null() {
             let name = match connection {
                 Connection::I2c { .. } => "register-bank", Connection::Spi { .. } => "spi-exchange",
@@ -227,6 +230,7 @@ pub(crate) fn valid_gpio(pin: u8) -> bool { pin <= 48 && !(22..=25).contains(&pi
 
 pub(crate) struct Transport {
     endpoints: BTreeMap<String, SharedEndpoint>,
+    clocked: Vec<SharedEndpoint>,
     clock: Rc<Cell<u64>>,
     events: SharedEvents,
     hz: u64,
@@ -276,9 +280,14 @@ impl Transport {
                 connection:config.connection,model,uart_next:0,last_adc:None,last_pwm:None
             })));
         }
-        Ok(Self { endpoints, clock: Rc::new(Cell::new(0)), events, hz })
+        let clocked=endpoints.values().filter(|e|e.borrow().model.uses_clock()).cloned().collect();
+        Ok(Self { endpoints, clocked, clock: Rc::new(Cell::new(0)), events, hz })
     }
-    pub fn set_clock(&self, cycle:u64) { self.clock.set(cycle.max(self.clock.get())); }
+    pub fn set_clock(&self, cycle:u64) {
+        if cycle<=self.clock.get(){return}
+        self.clock.set(cycle);
+        for e in &self.clocked {e.borrow_mut().model.advance_to(cycle);}
+    }
     pub fn has(&self,id:&str)->bool { self.endpoints.contains_key(id) }
     pub fn snapshot(&self)->BTreeMap<String,Value> {
         self.endpoints.iter().map(|(id,e)|(id.clone(),e.borrow().model.state())).collect()

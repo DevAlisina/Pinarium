@@ -1,0 +1,74 @@
+# Standard component catalog
+
+Models are selected by the `type` field in a component or peripheral model object. The GPIO terminals are MCU-facing names. All digital models operate on ideal signals; actuator state describes control signals rather than mechanical or electrical dynamics.
+
+## Digital components
+
+| Model | Terminals | Configuration / runtime parameter | State |
+| --- | --- | --- | --- |
+| led | IN | — | on |
+| button | OUT | pressed | pressed |
+| hc-sr04 | TRIG, ECHO | distance_cm | distance_cm |
+| sg90 | PWM | — | angle_deg |
+| tb6612fng | STBY, AIN1, AIN2, PWMA, BIN1, BIN2, PWMB | — | channel modes, duty |
+| rgb-led | R, G, B | common_anode (default false) | RGB intensities 0–255 |
+| relay | IN | active_low (default false) | energized |
+| active-buzzer | IN | active_low (default false) | sounding |
+| passive-buzzer | IN | — | level, sampled PWM frequency and duty |
+| pir | OUT | detected | detected, level |
+| reed-switch | OUT | closed | closed, level |
+| limit-switch | OUT | pressed | pressed, level |
+| ir-obstacle | OUT | detected | detected, active-low level |
+| rotary-encoder | A, B, SW | phase (0–3), pressed; step (-1 or 1) at runtime | quadrature phase and edge position |
+| seven-segment | A–G, DP | common_anode | segment levels and decoded decimal digit |
+| 74hc595 | SER, SRCLK, RCLK, OE_N, SRCLR_N | — | shift register, latched byte, enabled output byte |
+| a4988 | STEP, DIR, ENABLE_N | — | logical step count and enable state |
+| hd44780 | RS, E, D4–D7 | columns (default 16), rows (default 2) | lines, CGRAM, address, display on |
+
+The encoder advances by one Gray-code transition per step command. Execute the guest between successive transitions. The switch output SW is active low. The shift register's output byte represents latched parallel outputs; the stepper driver counts enabled rising edges. The LCD models write-only 4-bit initialization, DDRAM/CGRAM, entry direction and display enable, with ASCII text in its snapshot. Connect the control pins according to the firmware's configured GPIOs. Active buzzer and relay are logical output indicators; passive buzzer exposes PWM observations.
+
+## Routed peripherals
+
+| Model | Interface | Addresses / configuration | Runtime parameters |
+| --- | --- | --- | --- |
+| tmp102 | I²C | 0x48–0x4B; temperature_c | temperature_c |
+| max30205 | I²C | 0x48–0x4F; temperature_c | temperature_c |
+| bmp180 | I²C | 0x77; temperature_c, pressure_pa | both |
+| bmp280 | I²C | 0x76/0x77; raw_temperature, raw_pressure | both, 20-bit counts |
+| aht20, aht21 | I²C | 0x38; temperature_c, humidity_percent | both |
+| sht21, htu21d, si7021 | I²C | 0x40; temperature_c, humidity_percent | both |
+| tcs34725 | I²C | 0x29; rgbc (clear, red, green, blue) | rgbc, four 16-bit counts |
+| adxl345 | I²C | 0x1D/0x53; acceleration_g (three axes) | acceleration_g, -16–16 g per axis |
+| pcf8574 | I²C | 0x20–0x27; inputs | inputs |
+| pcf8574a | I²C | 0x38–0x3F; inputs | inputs |
+| mcp23008, mcp23017 | I²C | 0x20–0x27; inputs | inputs |
+| ssd1306 | I²C | 0x3C/0x3D | — |
+| 24c02 | I²C | 0x50–0x57; optional initial data (≤256 bytes) | — |
+| ws2812 | RMT | count (1–1024, default 8) | — |
+| max7219 | SPI | single device, active-low chip select | — |
+| potentiometer | ADC | position (0–1, default 0.5) | position |
+| photoresistor | ADC | light (0–1, default 0.5) | light |
+| uart-loopback | UART | tx, rx and baud in connection | — |
+
+The sensor, GPIO expander, SSD1306 and WS2812 protocol implementations reuse esp32sim device models. Sensor inputs are configurable environmental readings; ADC models map normalized inputs linearly to post-attenuation 12-bit counts. The photoresistor is a normalized light source rather than a resistance or voltage-divider model. EEPROM supports sequential reads and 8-byte page writes with page wrap; writes complete immediately. MAX7219 exposes eight digit registers and display controls for one device. UART loopback queues up to 65536 bytes and reports dropped bytes. WS2812 receives decoded RMT frames in GRB wire order and publishes RGB colors.
+
+OLED snapshots contain width, height, on, invert, version and a row-major RGB565 pixel array. GPIO expanders expose their input mask, resolved levels and driven mask. Pressure sensor snapshots include the configured physical values or raw and compensated counts as appropriate. The built-in generic register bank, SPI exchange, UART endpoint, RMT capture, ADC source and PWM monitor remain available.
+
+## Example
+
+```json
+{
+  "board": "esp32-s3",
+  "components": [],
+  "connections": [],
+  "peripherals": [
+    {
+      "id": "sensor",
+      "connection": {"type":"i2c","bus":0,"address":72,"sda":8,"scl":9},
+      "model": {"type":"tmp102","temperature_c":22.5}
+    }
+  ]
+}
+```
+
+Set the runtime parameter `temperature_c` to a JSON number through `pn_set_parameter`. Firmware using the TMP102 register protocol then reads the model's temperature. The complete [mixed circuit](../examples/component-catalog.json) demonstrates several transport types in one session.

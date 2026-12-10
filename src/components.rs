@@ -43,6 +43,7 @@ impl Default for ComponentRegistry {
                 build(serde_json::from_value(config).map_err(|e| e.to_string())?)
             }).expect("unique built-in model");
         }
+        crate::models::digital::register(&mut registry);
         registry
     }
 }

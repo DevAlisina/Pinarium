@@ -1,0 +1,186 @@
+{
+  "board": "esp32-s3",
+  "components": [
+    {
+      "id": "rgb",
+      "model": {
+        "type": "rgb-led"
+      }
+    },
+    {
+      "id": "encoder",
+      "model": {
+        "type": "rotary-encoder"
+      }
+    },
+    {
+      "id": "motion",
+      "model": {
+        "type": "pir",
+        "detected": false
+      }
+    },
+    {
+      "id": "buzzer",
+      "model": {
+        "type": "passive-buzzer"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp32.GPIO4",
+      "rgb.R"
+    ],
+    [
+      "esp32.GPIO5",
+      "rgb.G"
+    ],
+    [
+      "esp32.GPIO6",
+      "rgb.B"
+    ],
+    [
+      "esp32.GPIO14",
+      "encoder.A"
+    ],
+    [
+      "esp32.GPIO15",
+      "encoder.B"
+    ],
+    [
+      "esp32.GPIO16",
+      "encoder.SW"
+    ],
+    [
+      "esp32.GPIO7",
+      "motion.OUT"
+    ],
+    [
+      "esp32.GPIO19",
+      "buzzer.IN"
+    ]
+  ],
+  "peripherals": [
+    {
+      "id": "temperature",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 72,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "tmp102",
+        "temperature_c": 23
+      }
+    },
+    {
+      "id": "environment",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 56,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "aht20",
+        "temperature_c": 23,
+        "humidity_percent": 48
+      }
+    },
+    {
+      "id": "accel",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 83,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "adxl345",
+        "acceleration_g": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "display",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 60,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "ssd1306"
+      }
+    },
+    {
+      "id": "storage",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 80,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "24c02"
+      }
+    },
+    {
+      "id": "strip",
+      "connection": {
+        "type": "rmt",
+        "pin": 21
+      },
+      "model": {
+        "type": "ws2812",
+        "count": 12
+      }
+    },
+    {
+      "id": "dial",
+      "connection": {
+        "type": "adc",
+        "pin": 1
+      },
+      "model": {
+        "type": "potentiometer",
+        "position": 0.5
+      }
+    },
+    {
+      "id": "matrix",
+      "connection": {
+        "type": "spi",
+        "host": 2,
+        "sclk": 10,
+        "mosi": 11,
+        "cs": 13
+      },
+      "model": {
+        "type": "max7219"
+      }
+    },
+    {
+      "id": "serial",
+      "connection": {
+        "type": "uart",
+        "tx": 17,
+        "rx": 18,
+        "baud": 115200
+      },
+      "model": {
+        "type": "uart-loopback"
+      }
+    }
+  ]
+}

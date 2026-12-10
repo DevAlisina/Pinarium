@@ -29,6 +29,8 @@ A peripheral entry contains an ID, a typed connection and an optional model conf
 
 I²C register banks support pointer writes, sequential reads and sequential writes. SPI devices match physical routes and chip select, and return their configured response padded with 0xff. UART pins are named from the MCU's perspective; incoming data is paced at the configured baud. RMT captures decoded transmitted bits. ADC sources supply post-attenuation counts on GPIO1–20. Hardware PWM and ADC observations are sampled at execution boundaries; PWM duty ranges from 0 to 65535. The I²S API queues stereo input frames per controller and exposes a captured mono PCM tail.
 
+The [standard component catalog](components.md) lists named hardware models, configuration, signal semantics and state fields. See [component-catalog.json](../examples/component-catalog.json) for a mixed circuit.
+
 ## Session lifecycle
 
 Create a session, load the ESP32-S3 mask ROM ELF from Espressif's esp-rom-elfs package, write the firmware's flash segments at their generated offsets, and boot. The state transitions are:

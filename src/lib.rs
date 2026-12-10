@@ -3,6 +3,7 @@ pub mod components;
 pub mod session;
 pub mod transport;
 pub mod events;
+pub mod models;
 mod ffi;
 
 pub use circuit::Circuit;
