@@ -144,7 +144,7 @@ impl BoardModel for Adapter {
     fn name(&self) -> &'static str { "pinarium" }
     fn uses_gpio_waveform(&self) -> bool { true }
     fn uses_gpio_edges(&self) -> bool { true }
-    fn gpio_waveform_at(&mut self, cycle:u64,routes:&PinRoutes<'_>) {
+    fn gpio_waveform_at(&mut self, cycle:u64,routes:PinRoutes<'_>) {
         let mut board=self.0.borrow_mut();
         let pins:Vec<_>=board.observed.keys().copied().collect();
         for pin in pins { board.observe(cycle,pin,routes.software_output(pin)); }
