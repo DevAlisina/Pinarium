@@ -263,7 +263,7 @@ impl Transport {
                 return Err(format!("invalid or duplicate peripheral ID {}",config.id));
             }
             let mut claim = |pin: u8, role: String| -> Result<(),String> {
-                if !chip.valid_gpio(pin) { return Err(format!("invalid GPIO{pin} on {}",chip.name())); }
+                if !chip.valid_gpio(pin) && !(role.starts_with("adc:") && chip.adc_gpio(pin)) { return Err(format!("invalid GPIO{pin} on {}",chip.name())); }
                 if let Some(existing) = claims.get(&pin) {
                     if existing != &role { return Err(format!("GPIO{pin} is already assigned to {existing}")); }
                 } else { claims.insert(pin,role); }
@@ -271,24 +271,24 @@ impl Transport {
             };
             match &config.connection {
                 Connection::I2c { bus,address,sda,scl } => {
-                    if !chip.i2c_buses().contains(bus) || (chip.is_avr() && (*sda != 18 || *scl != 19)) || !chip.output_gpio(*sda) || !chip.output_gpio(*scl) || !(8..=119).contains(address) || sda == scl ||
+                    if !chip.i2c_buses().contains(bus) || (chip.is_avr() && (*sda,*scl)!=chip.avr_i2c_pins()) || !chip.output_gpio(*sda) || !chip.output_gpio(*scl) || !(8..=119).contains(address) || sda == scl ||
                         !addresses.insert((*bus,*address,*sda,*scl)) { return Err("invalid or duplicate I2C endpoint".into()); }
                     claim(*sda,format!("i2c{bus}:sda"))?; claim(*scl,format!("i2c{bus}:scl"))?;
                 }
                 Connection::Spi { host,sclk,mosi,miso,cs } => {
-                    if !chip.spi_hosts().contains(host) || (chip.is_avr() && (*sclk != 13 || *mosi != 11 || miso.is_some_and(|pin|pin!=12))) || ![*sclk,*mosi,*cs].iter().all(|&p|chip.output_gpio(p)) || !spi_selects.insert((*host,*cs)) { return Err("invalid or duplicate SPI endpoint".into()); }
+                    if !chip.spi_hosts().contains(host) || (chip.is_avr() && {let(s,m,i,_)=chip.avr_spi_pins();*sclk!=s||*mosi!=m||miso.is_some_and(|pin|pin!=i)}) || ![*sclk,*mosi,*cs].iter().all(|&p|chip.output_gpio(p)) || !spi_selects.insert((*host,*cs)) { return Err("invalid or duplicate SPI endpoint".into()); }
                     claim(*sclk,format!("spi{host}:sclk"))?; claim(*mosi,format!("spi{host}:mosi"))?;
                     if let Some(p) = miso { claim(*p,format!("spi{host}:miso"))?; }
                     claim(*cs,format!("{}:cs",config.id))?;
                 }
                 Connection::Uart { tx,rx,baud } => {
-                    if (chip.is_avr() && (*tx!=1 || *rx!=0)) || !chip.output_gpio(*tx) || *baud == 0 || *baud > 5_000_000 { return Err("invalid UART baud".into()); }
+                    if (chip.is_avr() && !(0..4).any(|port|chip.avr_uart_pins(port)==Some((*tx,*rx)))) || !chip.output_gpio(*tx) || *baud == 0 || *baud > 5_000_000 { return Err("invalid UART baud".into()); }
                     claim(*tx,format!("{}:tx",config.id))?; claim(*rx,format!("{}:rx",config.id))?;
                 }
                 Connection::Rmt { pin } => { if chip.is_avr() || !chip.output_gpio(*pin){return Err("RMT requires a supported controller and output-capable GPIO".into())} claim(*pin,config.id.clone())?; },
                 Connection::Adc { pin } => {
                     if !chip.adc_gpio(*pin) { return Err(format!("GPIO{pin} has no ADC on {}",chip.name())); }
-                    claim(*pin,config.id.clone())?;
+                    claim(*pin,format!("adc:{}",config.id))?;
                 }
                 Connection::Pwm { pin } => { if !chip.output_gpio(*pin){return Err("PWM requires an output-capable GPIO".into())} claim(*pin,config.id.clone())?; },
             }
@@ -340,12 +340,15 @@ impl Transport {
     pub fn has_spi(&self)->bool { self.endpoints.values().any(|e|matches!(&e.borrow().connection,Connection::Spi{..})) }
     pub fn has_uart(&self)->bool { self.endpoints.values().any(|e|matches!(&e.borrow().connection,Connection::Uart{..})) }
     pub fn spi_transfer(&mut self,host:u8,pins:SpiPins,tx:&[u8],rx_len:usize)->Vec<u8> {
+        self.spi_transfer_mask(host,pins.sclk.into(),pins.mosi.into(),pins.miso,pins.cs.into(),tx,rx_len)
+    }
+    pub(crate) fn spi_transfer_mask(&mut self,host:u8,sclk_mask:u128,mosi_mask:u128,miso_pin:Option<u8>,cs_mask:u128,tx:&[u8],rx_len:usize)->Vec<u8> {
         let mut response=vec![0xff;rx_len];
         for (id,e) in &self.endpoints {
             let mut e=e.borrow_mut();
             let Connection::Spi {host:bus,sclk,mosi,miso,cs}=e.connection.clone() else{continue};
-            if bus!=host || pins.sclk&(1u64<<sclk)==0 || pins.mosi&(1u64<<mosi)==0 ||
-                pins.cs&(1u64<<cs)==0 || miso.is_some() && pins.miso!=miso {continue}
+            if bus!=host || sclk_mask&(1u128<<sclk)==0 || mosi_mask&(1u128<<mosi)==0 ||
+                cs_mask&(1u128<<cs)==0 || miso.is_some() && miso_pin!=miso {continue}
             let mut rx=e.model.spi_transfer(tx,rx_len);
             rx.resize(rx_len,0xff);
             if miso.is_some() { for (out,b) in response.iter_mut().zip(&rx) {*out&=*b;} }
@@ -366,12 +369,13 @@ impl Transport {
             self.events.borrow_mut().push(cycle,"uart-tx",id,json!({"byte":byte,"port":route.port}));
         }
     }
-    pub fn uart_rx(&mut self,cycle:u64)->Vec<UartInput> {
+    pub fn uart_rx(&mut self,cycle:u64)->Vec<UartInput> { self.uart_rx_where(cycle, |_|true) }
+    pub(crate) fn uart_rx_where(&mut self,cycle:u64,accept:impl Fn(u8)->bool)->Vec<UartInput> {
         let mut inputs=Vec::new();
         for (id,e) in &self.endpoints {
             let mut e=e.borrow_mut();
             let Connection::Uart {rx,baud,..}=e.connection.clone() else{continue};
-            if cycle<e.uart_next {continue}
+            if cycle<e.uart_next || !accept(rx) {continue}
             let mut data=e.model.uart_rx(1); data.truncate(1);
             if data.is_empty(){continue}
             let frame_cycles=(self.hz*10).div_ceil(u64::from(baud)).max(1);
@@ -424,19 +428,19 @@ impl Transport {
             }
         }
     }
-    pub(crate) fn avr_adc_inputs(&self)->Result<Vec<(u8,u32)>,String>{
+    pub(crate) fn avr_adc_inputs(&self,chip:Chip)->Result<Vec<(u8,u32)>,String>{
         let mut inputs=Vec::new();
         for endpoint in self.endpoints.values(){
             let e=endpoint.borrow();
             if let Connection::Adc{pin}=&e.connection{
                 let mv=if let Some(volts)=e.model.analog_voltage(){
-                    if !volts.is_finite() || !(0.0..=5.0).contains(&volts){return Err("AVR ADC voltage must be between 0 and 5 V".into())}
+                    if !volts.is_finite() || !(0.0..=chip.avr_mv() as f32/1000.0).contains(&volts){return Err("AVR ADC voltage exceeds board reference".into())}
                     (volts*1000.0).round() as u32
                 }else if let Some(raw)=e.model.adc_raw(){
                     if raw>4095{return Err("ADC raw count must be 0..4095".into())}
-                    (u32::from(raw)*5000+2047)/4095
+                    (u32::from(raw)*chip.avr_mv()+2047)/4095
                 }else{continue};
-                inputs.push((*pin-14,mv));
+                inputs.push((chip.avr_adc_channel(*pin).ok_or("invalid AVR ADC pin")?,mv));
             }
         }
         Ok(inputs)

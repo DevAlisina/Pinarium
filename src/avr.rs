@@ -1,15 +1,15 @@
-//! ATmega328P backend using simavr.
+//! AVR backend using simavr.
 
-use crate::backend::Backend;
+use crate::backend::{Backend,BackendStop as Stop,Chip};
 use crate::circuit::{Adapter,SharedBoard,VirtualBoard};
 use esp_periph::i2c::I2cDevice;
-use esp_soc::{BoardModel,Stop,board::SpiPins,uart::UartRoute};
+use esp_soc::{BoardModel,uart::UartRoute};
 use serde_json::Value;
-use std::{ffi::c_void,ptr::NonNull,collections::{BTreeMap,BTreeSet},panic::{catch_unwind,AssertUnwindSafe}};
+use std::{ffi::{c_void,c_char,CString},ptr::NonNull,collections::{BTreeMap,BTreeSet,VecDeque},panic::{catch_unwind,AssertUnwindSafe}};
 
-type EventFn=unsafe extern "C" fn(*mut c_void,u32,u64,u32,u32)->u32;
+type EventFn=unsafe extern "C" fn(*mut c_void,u32,u64,u64,u64)->u32;
 extern "C" {
-    fn pav_create(context:*mut c_void,event:EventFn)->*mut c_void;
+    fn pav_create(context:*mut c_void,event:EventFn,mcu:*const c_char,layout:u32,frequency:u32,mv:u32,adc_count:u32)->*mut c_void;
     fn pav_destroy(p:*mut c_void);
     fn pav_reset(p:*mut c_void);
     fn pav_cycle(p:*mut c_void)->u64;
@@ -18,10 +18,11 @@ extern "C" {
     fn pav_data(p:*mut c_void,address:u32)->u8;
     fn pav_flash_len(p:*mut c_void)->u32;
     fn pav_write(p:*mut c_void,offset:usize,data:*const u8,size:usize)->i32;
-    fn pav_inputs(p:*mut c_void,mask:u32,levels:u32);
+    fn pav_write_aux(p:*mut c_void,space:u32,offset:usize,data:*const u8,size:usize)->i32;
+    fn pav_inputs(p:*mut c_void,mask_lo:u64,mask_hi:u64,levels_lo:u64,levels_hi:u64);
     fn pav_adc(p:*mut c_void,channel:u32,millivolts:u32);
-    fn pav_uart_send(p:*mut c_void,data:*const u8,size:usize)->usize;
-    fn pav_uart_baud(p:*mut c_void)->u32;
+    fn pav_uart_send(p:*mut c_void,port:u32,data:*const u8,size:usize)->usize;
+    fn pav_uart_baud(p:*mut c_void,port:u32)->u32;
     fn pav_step(p:*mut c_void)->i32;
 }
 
@@ -31,21 +32,23 @@ struct Pulse {
 }
 struct Context {
     board:SharedBoard,
+    chip:Chip,
     i2c:BTreeMap<u8,Box<dyn I2cDevice>>,
     selected:Option<u8>,
     uart:Vec<u8>,
-    enabled:u32,levels:u32,
-    pulses:[Pulse;20],
+    enabled:u128,levels:u128,
+    high_enabled:u64,high_levels:u64,
+    pulses:[Pulse;70],
     failed:bool,
 }
 impl Context {
-    fn gpio(&mut self,cycle:u64,enabled:u32,levels:u32){
+    fn gpio(&mut self,cycle:u64,enabled:u128,levels:u128){
         let mut board=self.board.borrow_mut();
         let changed=(self.enabled^enabled)|((self.levels^levels)&enabled);
         if changed==0 {board.avr_tick(cycle);return}
         board.avr_levels(cycle,enabled,levels);
-        for pin in 0..20 {
-            let bit=1u32<<pin;
+        for pin in 0..70 {
+            let bit=1u128<<pin;
             if changed&bit==0 {continue}
             let pulse=&mut self.pulses[pin];
             if enabled&bit==0 {
@@ -58,7 +61,7 @@ impl Context {
                     if period>0 && fall>=rise && fall<=cycle{
                         pulse.period=Some(period);
                         let duty=((fall-rise) as u128*65535/period as u128) as u32;
-                        board.avr_pwm(cycle,pin as u8,Some((16_000_000.0/period as f64,duty)));
+                        board.avr_pwm(cycle,pin as u8,Some((self.chip.clock_hz() as f64/period as f64,duty)));
                     }
                 }
                 pulse.rise=Some(cycle);pulse.fall=None;
@@ -76,17 +79,20 @@ impl Context {
             }
         }
     }
-    fn event(&mut self,kind:u32,cycle:u64,a:u32,b:u32)->u32{
-        if kind==0 {self.gpio(cycle,a,b);return 0}
+    fn event(&mut self,kind:u32,cycle:u64,a:u64,b:u64)->u32{
+        if kind==8 {self.high_enabled=a;self.high_levels=b;return 0}
+        if kind==0 {self.gpio(cycle,(u128::from(self.high_enabled)<<64)|u128::from(a),(u128::from(self.high_levels)<<64)|u128::from(b));return 0}
         self.board.borrow_mut().avr_tick(cycle);
         match kind{
             1=>{
-                if self.uart.len()<65536 {self.uart.push(a as u8);}
-                Adapter(self.board.clone()).uart_tx(cycle,UartRoute::new(0,1<<1,Some(0),Some(b)),a as u8);0
+                let port=(a>>8) as usize;
+                if port==0 && self.uart.len()<65536 {self.uart.push(a as u8);}
+                if let Some((tx,rx))=self.chip.avr_uart_pins(port){
+                    Adapter(self.board.clone()).uart_tx(cycle,UartRoute::new(port,1u64<<tx,Some(rx),Some(b as u32)),a as u8);
+                }0
             },
             2=>{
-                let pins=SpiPins{sclk:1<<13,mosi:1<<11,miso:Some(12),cs:u64::from(b)};
-                u32::from(Adapter(self.board.clone()).spi_transfer_pins(0,pins,&[a as u8],1).first().copied().unwrap_or(255))
+                u32::from(self.board.borrow_mut().avr_spi(self.chip,self.enabled & !self.levels,a as u8))
             },
             3=>{
                 let address=(a>>1) as u8;
@@ -100,12 +106,12 @@ impl Context {
             4=>u32::from(self.selected.and_then(|addr|self.i2c.get_mut(&addr)).is_some_and(|d|d.write(b as u8))),
             5=>u32::from(self.selected.and_then(|addr|self.i2c.get_mut(&addr)).map_or(255,|d|d.read())),
             6=>{if let Some(addr)=self.selected.take(){if let Some(d)=self.i2c.get_mut(&addr){d.stop();}}0},
-            7=>{if a<6{self.board.borrow_mut().avr_adc_sample(cycle,a as u8+14,b as u16);}0},
+            7=>{if let Some(pin)=self.chip.avr_adc_pin(a as u8){self.board.borrow_mut().avr_adc_sample(cycle,pin,b as u16);}0},
             _=>0
         }
     }
 }
-unsafe extern "C" fn callback(context:*mut c_void,kind:u32,cycle:u64,a:u32,b:u32)->u32{
+unsafe extern "C" fn callback(context:*mut c_void,kind:u32,cycle:u64,a:u64,b:u64)->u32{
     let context=&mut *context.cast::<Context>();
     match catch_unwind(AssertUnwindSafe(||context.event(kind,cycle,a,b))){
         Ok(result)=>result,
@@ -118,16 +124,20 @@ pub(crate) struct AvrBackend{
     breakpoints:BTreeSet<u32>,
     watchpoints:BTreeMap<u32,u32>,
     last_breakpoint:Option<u32>,
+    pending_uart:[VecDeque<u8>;4],
 }
 impl AvrBackend{
-    pub(crate) fn new(board:SharedBoard)->Result<Self,String>{
+    pub(crate) fn new(chip:Chip,board:SharedBoard)->Result<Self,String>{
         let i2c=Adapter(board.clone()).i2c_devices().into_iter()
             .filter(|(bus,_,_)|*bus==0).map(|(_,addr,d)|(addr,d)).collect();
-        let mut context=Box::new(Context{board,i2c,selected:None,uart:Vec::new(),enabled:0,levels:0,
-            pulses:std::array::from_fn(|_|Pulse::default()),failed:false});
-        let core=NonNull::new(unsafe{pav_create((&mut *context as *mut Context).cast(),callback)})
-            .ok_or("simavr could not initialize ATmega328P")?;
-        let mut result=Self{core,context,breakpoints:BTreeSet::new(),watchpoints:BTreeMap::new(),last_breakpoint:None};
+        let mut context=Box::new(Context{board,chip,i2c,selected:None,uart:Vec::new(),enabled:0,levels:0,
+            high_enabled:0,high_levels:0,pulses:std::array::from_fn(|_|Pulse::default()),failed:false});
+        let mcu=CString::new(chip.avr_mcu()).unwrap();
+        let adc_count=if chip.avr_mega(){16}else if chip==Chip::Digispark{4}else{8};
+        let core=NonNull::new(unsafe{pav_create((&mut *context as *mut Context).cast(),callback,mcu.as_ptr(),chip.avr_layout(),chip.clock_hz() as u32,chip.avr_mv(),adc_count)})
+            .ok_or_else(||format!("simavr could not initialize {}",chip.avr_mcu()))?;
+        let mut result=Self{core,context,breakpoints:BTreeSet::new(),watchpoints:BTreeMap::new(),last_breakpoint:None,
+            pending_uart:std::array::from_fn(|_|VecDeque::new())};
         let board=result.context.board.clone();
         result.apply_adc(&board.borrow())?;
         Ok(result)
@@ -140,14 +150,26 @@ impl AvrBackend{
     }
     fn drive_inputs(&self){
         let(mask,levels)=self.context.board.borrow_mut().avr_inputs();
-        unsafe{pav_inputs(self.ptr(),mask,levels)}
+        unsafe{pav_inputs(self.ptr(),mask as u64,(mask>>64) as u64,levels as u64,(levels>>64) as u64)}
     }
     fn receive_uart(&mut self,cycle:u64){
-        let baud=unsafe{pav_uart_baud(self.ptr())};
-        let inputs=Adapter(self.context.board.clone()).uart_rx(cycle);
+        let ptr=self.ptr();
+        for (port,pending) in self.pending_uart.iter_mut().enumerate(){
+            if pending.is_empty(){continue}
+            let bytes=pending.make_contiguous();
+            let sent=unsafe{pav_uart_send(ptr,port as u32,bytes.as_ptr(),bytes.len())};
+            pending.drain(..sent);
+        }
+        let chip=self.context.chip;
+        let inputs=self.context.board.borrow_mut().avr_uart_rx(cycle,|pin|{
+            (0..4).any(|port|self.pending_uart[port].is_empty()&&chip.avr_uart_pins(port).is_some_and(|(_,rx)|rx==pin))
+        });
         for input in inputs{
-            if input.pin==0 && baud.abs_diff(input.baud) as u64*100<=u64::from(input.baud)*3{
-                unsafe{pav_uart_send(self.ptr(),input.data.as_ptr(),input.data.len());}
+            let Some(port)=(0..4).find(|&p|self.context.chip.avr_uart_pins(p).is_some_and(|(_,rx)|rx==input.pin))else{continue};
+            let baud=unsafe{pav_uart_baud(ptr,port as u32)};
+            if u64::from(baud.abs_diff(input.baud))*100<=u64::from(input.baud)*3{
+                let sent=unsafe{pav_uart_send(ptr,port as u32,input.data.as_ptr(),input.data.len())};
+                self.pending_uart[port].extend(input.data[sent..].iter().copied());
             }
         }
     }
@@ -156,9 +178,17 @@ impl Drop for AvrBackend{fn drop(&mut self){unsafe{pav_destroy(self.ptr());}}}
 impl Backend for AvrBackend{
     fn load_rom(&mut self,_:&[u8])->Result<(),String>{Err("AVR targets do not use a mask ROM image".into())}
     fn write_flash(&mut self,offset:usize,data:&[u8])->Result<(),String>{
-        let segments=crate::avr_firmware::segments(offset,data,self.flash_len())?;
+        let segments=crate::avr_firmware::segments(offset,data,self.flash_len(),self.context.chip.avr_eeprom())?;
         for(address,bytes)in segments{
-            if unsafe{pav_write(self.ptr(),address,bytes.as_ptr(),bytes.len())}!=0{return Err("AVR flash write failed".into())}
+            let result=unsafe{
+                match address {
+                    0x810000..=0x81ffff=>pav_write_aux(self.ptr(),1,address-0x810000,bytes.as_ptr(),bytes.len()),
+                    0x820000..=0x82ffff=>pav_write_aux(self.ptr(),2,address-0x820000,bytes.as_ptr(),bytes.len()),
+                    0x830000=>pav_write_aux(self.ptr(),3,0,bytes.as_ptr(),bytes.len()),
+                    _=>pav_write(self.ptr(),address,bytes.as_ptr(),bytes.len())
+                }
+            };
+            if result!=0{return Err("AVR memory image write failed".into())}
         }
         Ok(())
     }
@@ -167,6 +197,8 @@ impl Backend for AvrBackend{
     fn reset(&mut self,_:bool)->u32{
         unsafe{pav_reset(self.ptr());}
         self.context.selected=None;self.context.enabled=0;self.context.levels=0;
+        self.context.high_enabled=0;self.context.high_levels=0;
+        for queue in &mut self.pending_uart{queue.clear();}
         self.context.pulses=std::array::from_fn(|_|Pulse::default());
         self.context.uart.clear();self.last_breakpoint=None;
         Adapter(self.context.board.clone()).guest_reset(self.cycle(),0);
@@ -202,13 +234,13 @@ impl Backend for AvrBackend{
     fn cycle(&self)->u64{unsafe{pav_cycle(self.ptr())}}
     fn synchronize(&self,board:&mut VirtualBoard){board.avr_tick(self.cycle());}
     fn apply_adc(&mut self,board:&VirtualBoard)->Result<(),String>{
-        for(channel,mv)in board.avr_adc_inputs()?{unsafe{pav_adc(self.ptr(),u32::from(channel),mv);}}
+        for(channel,mv)in board.avr_adc_inputs(self.context.chip)?{unsafe{pav_adc(self.ptr(),u32::from(channel),mv);}}
         Ok(())
     }
     fn take_uart(&mut self)->Vec<u8>{std::mem::take(&mut self.context.uart)}
     fn send_uart(&mut self,port:usize,data:&[u8])->usize{
-        if port!=0{return 0}
-        unsafe{pav_uart_send(self.ptr(),data.as_ptr(),data.len())}
+        if self.context.chip.avr_uart_pins(port).is_none()||!self.pending_uart[port].is_empty(){return 0}
+        unsafe{pav_uart_send(self.ptr(),port as u32,data.as_ptr(),data.len())}
     }
     fn push_pcm(&mut self,_:usize,_:&[[i16;2]])->Result<usize,String>{Err("AVR target has no I2S controller".into())}
     fn audio(&self)->(&[i16],u32,u64){(&[],0,0)}

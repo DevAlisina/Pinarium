@@ -2,7 +2,7 @@
 
 type Segment = (usize, Vec<u8>);
 
-pub(crate) fn segments(offset: usize, data: &[u8], capacity: usize) -> Result<Vec<Segment>, String> {
+pub(crate) fn segments(offset: usize, data: &[u8], capacity: usize, eeprom:usize) -> Result<Vec<Segment>, String> {
     if data.is_empty() || data.len() > 1024 * 1024 {
         return Err("invalid AVR firmware size".into());
     }
@@ -19,8 +19,14 @@ pub(crate) fn segments(offset: usize, data: &[u8], capacity: usize) -> Result<Ve
     let mut end = 0usize;
     for (address, bytes) in &result {
         let next = address.checked_add(bytes.len()).ok_or("AVR flash offset overflow")?;
-        if *address < end || next > capacity {
-            return Err("AVR flash image overlaps or exceeds capacity".into());
+        let valid=match *address{
+            0x810000..=0x81ffff=>next<=0x810000+eeprom,
+            0x820000..=0x82ffff=>next<=0x820003,
+            0x830000=>next==0x830001,
+            _=>next<=capacity
+        };
+        if *address < end || !valid {
+            return Err("AVR memory image overlaps or exceeds capacity".into());
         }
         end = next;
     }
@@ -86,10 +92,34 @@ fn elf(data: &[u8], capacity: usize) -> Result<Vec<Segment>, String> {
         let length = u32_at(at+16)? as usize;
         if length == 0 { continue; }
         let bytes = get(u32_at(at+4)? as usize, length)?;
-        // AVR ELF uses a separate address space for EEPROM and fuse sections.
-        if address >= 0x800000 { continue; }
-        if address >= capacity { return Err("AVR ELF segment outside program memory".into()); }
-        result.push((address, bytes.to_vec()));
+        if (0x800000..0x810000).contains(&address) || address>=0x840000 {continue}
+        if address<0x800000 && address>=capacity {return Err("AVR ELF segment outside program memory".into())}
+        if address<0x810000 {result.push((address,bytes.to_vec()));}
+    }
+    // EEPROM, fuse and lock sections can be present without a loadable program header.
+    let shoff=u32_at(32)? as usize;
+    let shsize=u16_at(46)? as usize;
+    let shcount=u16_at(48)? as usize;
+    if shcount>0 {
+        if shsize<40 || shcount>4096{return Err("invalid ELF section table".into())}
+        for i in 0..shcount {
+            let at=shoff.checked_add(i.checked_mul(shsize).ok_or("ELF section overflow")?).ok_or("ELF section overflow")?;
+            get(at,40)?;
+            let address=u32_at(at+12)? as usize;
+            let length=u32_at(at+20)? as usize;
+            if !(0x810000..0x840000).contains(&address)||length==0||u32_at(at+4)?==8{continue}
+            result.push((address,get(u32_at(at+16)? as usize,length)?.to_vec()));
+        }
+    }
+    // Stripped executables may describe nonvolatile memory only in program headers.
+    for i in 0..count {
+        let at=start+i*size;
+        if u32_at(at)?!=1{continue}
+        let address=u32_at(at+12)? as usize;
+        let length=u32_at(at+16)? as usize;
+        if !(0x810000..0x840000).contains(&address)||length==0{continue}
+        if result.iter().any(|(a,bytes)|*a>=address && *a<address.saturating_add(length) && a.saturating_add(bytes.len())<=address.saturating_add(length)){continue}
+        result.push((address,get(u32_at(at+4)? as usize,length)?.to_vec()));
     }
     Ok(result)
 }
@@ -99,10 +129,10 @@ mod tests {
     use super::*;
     #[test]
     fn validates_hex_and_binary() {
-        assert_eq!(segments(0,b":0200000000C03E\n:00000001FF\n",32768).unwrap(), vec![(0,vec![0,0xc0])]);
-        assert!(segments(0,b":0200000000C03F\n:00000001FF\n",32768).is_err());
-        assert!(segments(0,b":0200000000C03E\n",32768).is_err());
-        assert!(segments(32767,&[0,1],32768).is_err());
-        assert_eq!(segments(2,&[0,1],32768).unwrap(),vec![(2,vec![0,1])]);
+        assert_eq!(segments(0,b":0200000000C03E\n:00000001FF\n",32768,1024).unwrap(), vec![(0,vec![0,0xc0])]);
+        assert!(segments(0,b":0200000000C03F\n:00000001FF\n",32768,1024).is_err());
+        assert!(segments(0,b":0200000000C03E\n",32768,1024).is_err());
+        assert!(segments(32767,&[0,1],32768,1024).is_err());
+        assert_eq!(segments(2,&[0,1],32768,1024).unwrap(),vec![(2,vec![0,1])]);
     }
 }

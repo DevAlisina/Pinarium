@@ -35,7 +35,11 @@ final class Catalog {
             JSONArray list=caps.optJSONArray(key);
             if(list!=null)for(int i=0;i<list.length();i++){
                 String name=list.optString(i);Entry entry=entries.get(name);
-                if("avr".equals(caps.optString("architecture"))&&entry!=null&&"rmt".equals(entry.bus))continue;
+                if(entry!=null&&"avr".equals(caps.optString("architecture"))){
+                    String keyForBus="i2c".equals(entry.bus)?"i2c_buses":"spi".equals(entry.bus)?"spi_hosts":"uart".equals(entry.bus)?"uart_ports":null;
+                    JSONArray controllers=keyForBus==null?null:caps.optJSONArray(keyForBus);
+                    if("rmt".equals(entry.bus)||(controllers!=null&&controllers.length()==0))continue;
+                }
                 names.add(name);
             }
         }
@@ -103,11 +107,15 @@ final class Catalog {
     }
     static JSONObject connection(Entry e,JSONObject caps)throws JSONException{
         JSONObject c=new JSONObject().put("type",e.bus);
-        boolean avr="avr".equals(caps.optString("architecture"));
+        JSONObject routes=caps.optJSONObject("avr_routes");
+        JSONArray i2c=routes==null?null:routes.optJSONArray("i2c");
+        JSONArray spi=routes==null?null:routes.optJSONArray("spi");
+        JSONArray uarts=routes==null?null:routes.optJSONArray("uart");
+        JSONArray uart=uarts==null?null:uarts.optJSONArray(0);
         switch(e.bus){
-            case "i2c":return c.put("bus",first(caps,"i2c_buses",0)).put("address",e.address).put("sda",avr?18:8).put("scl",avr?19:9);
-            case "spi":return c.put("host",first(caps,"spi_hosts",2)).put("sclk",avr?13:10).put("mosi",11).put("miso",12).put("cs",avr?10:13);
-            case "uart":return c.put("tx",avr?1:17).put("rx",avr?0:18).put("baud",115200);
+            case "i2c":return c.put("bus",first(caps,"i2c_buses",0)).put("address",e.address).put("sda",i2c==null?8:i2c.getInt(0)).put("scl",i2c==null?9:i2c.getInt(1));
+            case "spi":return c.put("host",first(caps,"spi_hosts",2)).put("sclk",spi==null?10:spi.getInt(0)).put("mosi",spi==null?11:spi.getInt(1)).put("miso",spi==null?12:spi.getInt(2)).put("cs",spi==null?13:spi.getInt(3));
+            case "uart":return c.put("tx",uart==null?17:uart.getInt(0)).put("rx",uart==null?18:uart.getInt(1)).put("baud",115200);
             case "adc":return c.put("pin",first(caps,"adc_pins",0));
             default:return c.put("pin",4);
         }

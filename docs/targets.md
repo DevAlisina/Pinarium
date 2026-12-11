@@ -10,8 +10,15 @@ Select a target using the circuit's `board` field. The Rust `Chip` type exposes 
 | esp32-c6 | Single-core RISC-V | 160 MHz | esp32c6_rev0_rom.elf | 0x0 |
 | arduino-uno-r3 | ATmega328P (AVR) | 16 MHz | — | 0x0 |
 | arduino-nano | ATmega328P (AVR) | 16 MHz | — | 0x0 |
+| arduino-mega-2560 | ATmega2560 | 16 MHz | — | 0x0 |
+| arduino-mega-1280 | ATmega1280 | 16 MHz | — | 0x0 |
+| arduino-pro-mini | ATmega328P | 16 MHz | — | 0x0 |
+| arduino-pro-mini-8mhz | ATmega328P | 8 MHz | — | 0x0 |
+| arduino-duemilanove | ATmega328P | 16 MHz | — | 0x0 |
+| arduino-duemilanove-168 | ATmega168 | 16 MHz | — | 0x0 |
+| digispark | ATtiny85 | 16.5 MHz | — | 0x0 |
 
-The reference clock expresses virtual bus time; guest CPU clock configuration may differ. ROMs are supplied by the host using the corresponding Espressif esp-rom-elfs file. Flash images must be built for the selected target and written at the offsets in the firmware build's flash manifest. ESP32 profiles allocate 8 MiB flash. AVR profiles allocate 32 KiB of program flash.
+The reference clock expresses virtual bus time; guest CPU clock configuration may differ. ROMs are supplied by the host using the corresponding Espressif esp-rom-elfs file. Flash images must be built for the selected target and written at the offsets in the firmware build's flash manifest. ESP32 profiles allocate 8 MiB flash. AVR program flash and EEPROM capacities follow the selected MCU (see [AVR targets](avr.md)).
 
 ## Interfaces
 
@@ -21,11 +28,13 @@ The reference clock expresses virtual bus time; guest CPU clock configuration ma
 | esp32-s3 | 0, 1 | 2, 3 | 0, 1, 2 | 0, 1 | yes |
 | esp32-c3 | 0 | 2 | 0, 1 | 0 | — |
 | esp32-c6 | 0 | 2 | 0, 1 | 0 | — |
-| arduino-uno-r3 / arduino-nano | 0 | 0 | 0 | — | — |
+| UNO R3 / Nano / Pro Mini / Duemilanove | 0 | 0 | 0 | — | — |
+| Mega 1280 / 2560 | 0 | 0 | 0, 1, 2, 3 | — | — |
+| Digispark | — | — | — | — | — |
 
 GPIO, PWM and ADC are available through both emulator families. Decoded RMT transport is specific to ESP32. PCM capture is available on ESP32-S3; the other backends return an empty capture. Pin availability, direction and ADC support are validated against the target profile. These are SoC-level pin numbers; module-specific reserved pins and flash wiring must also be considered when designing physical hardware.
 
-ESP32 endpoints use `esp32.GPIO<N>`. AVR endpoints use `avr.GPIO<N>` with Arduino digital numbering: D0–D13 are 0–13, A0–A5 are 14–19. See [AVR builds](avr.md) for fixed peripheral routing and firmware loading.
+ESP32 endpoints use `esp32.GPIO<N>`. AVR endpoints use `avr.GPIO<N>` with board-specific digital numbering. See [AVR builds](avr.md) for fixed peripheral routing and firmware loading.
 
 ```json
 {

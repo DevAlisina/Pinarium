@@ -2,7 +2,7 @@ use crate::circuit::{Circuit, SharedBoard};
 use crate::backend::{Backend, Chip};
 use crate::{ComponentRegistry, DeviceRegistry};
 use crate::events::EventBatch;
-use esp_soc::Stop;
+use crate::backend::BackendStop as Stop;
 use crate::debug::Request;
 use serde::{Serialize};
 use serde_json::{json,Value};
@@ -107,7 +107,7 @@ impl Session {
             Ok(Stop::Breakpoint(pc))=>{self.board.borrow_mut().event(self.cycle(),"breakpoint",json!({"pc":pc}));RunState::DebugPaused},
             Ok(Stop::Watch(address,old,new))=>{self.board.borrow_mut().event(self.cycle(),"watchpoint",json!({"address":address,"old":old,"new":new}));RunState::DebugPaused},
             Err(error)=>RunState::Stopped(error),
-            Ok(other)=>RunState::Stopped(format!("{other:?}")),
+            Ok(Stop::Other(reason))=>RunState::Stopped(reason),
         };
         self.machine.synchronize(&mut self.board.borrow_mut());
         if self.board.borrow().unstable(){result=RunState::Stopped("digital net failed to settle".into());}
@@ -211,13 +211,13 @@ mod tests {
     #[test]
     fn every_backend_creates_and_reports_its_capabilities() {
         for chip in Chip::ALL {
-            let pin=if chip.is_avr() {14} else if chip==Chip::Esp32 {32} else {1};
+            let pin=if chip.is_avr() {(0..=69).find(|&p|chip.adc_gpio(p)).unwrap()} else if chip==Chip::Esp32 {32} else {1};
             let circuit=json!({"board":chip.name(),"components":[],"connections":[],"peripherals":[{"id":"adc","connection":{"type":"adc","pin":pin}}]});
             let mut s=Session::new(Circuit::from_json(&circuit.to_string()).unwrap()).unwrap();
             assert_eq!(s.chip(),chip);
             assert_eq!(s.clock_hz(),chip.clock_hz());
             assert_eq!(s.capabilities()["board"],chip.name());
-            assert_eq!(s.capabilities()["flash_bytes"],if chip.is_avr() {32768} else {8<<20});
+            assert_eq!(s.capabilities()["flash_bytes"],if chip.is_avr() {chip.avr_flash()} else {8<<20});
             assert_eq!(s.snapshot()["board"],chip.name());
             let raw=if chip.is_avr(){512}else{1234};
             s.configure("adc","raw",json!(raw)).unwrap();

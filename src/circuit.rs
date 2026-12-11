@@ -44,7 +44,7 @@ pub(crate) struct VirtualBoard {
     gpio:BTreeMap<u8,usize>,driven:BTreeMap<u8,bool>,
     pending:BTreeMap<u64,Vec<Change>>,ready:Vec<BoardEdge>,released:BTreeSet<u8>,
     events:SharedEvents,transport:Transport,pwm:BTreeMap<u8,Option<(f64,u32)>>,
-    trace:Trace,uart_capture:bool,uart:[VecDeque<u8>;3],uart_dropped:[u64;3],
+    trace:Trace,uart_capture:bool,uart:[VecDeque<u8>;4],uart_dropped:[u64;4],
     unstable:bool,
 }
 fn gpio(endpoint:&str,chip:Chip)->Option<u8>{
@@ -115,7 +115,7 @@ impl Circuit {
         }
         let events=Rc::new(RefCell::new(EventQueue::default()));
         let transport=Transport::new(self.peripherals,peripheral_registry,devices.keys().cloned().collect(),pin_map.keys().copied().collect(),events.clone(),hz,chip)?;
-        let mut b=VirtualBoard{hz,now:0,devices,nets,gpio:pin_map,driven:BTreeMap::new(),pending:BTreeMap::new(),ready:Vec::new(),released:BTreeSet::new(),events,transport,pwm:BTreeMap::new(),trace:Trace::default(),uart_capture:false,uart:std::array::from_fn(|_|VecDeque::new()),uart_dropped:[0;3],unstable:false};
+        let mut b=VirtualBoard{hz,now:0,devices,nets,gpio:pin_map,driven:BTreeMap::new(),pending:BTreeMap::new(),ready:Vec::new(),released:BTreeSet::new(),events,transport,pwm:BTreeMap::new(),trace:Trace::default(),uart_capture:false,uart:std::array::from_fn(|_|VecDeque::new()),uart_dropped:[0;4],unstable:false};
         let mut initial=Vec::new();
         for (id,d) in &b.devices{for (p,drive) in d.model.initial_drives(){
             let Some(&net)=d.pins.get(p)else{return Err("unknown initial drive terminal".into())};
@@ -217,19 +217,20 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-    pub(crate) fn avr_levels(&mut self, cycle:u64, enabled:u32, levels:u32) {
-        let value=|pin:u8| (enabled&(1u32<<pin)!=0).then_some(levels&(1u32<<pin)!=0);
+    pub(crate) fn avr_levels(&mut self, cycle:u64, enabled:u128, levels:u128) {
+        let value=|pin:u8| (enabled&(1u128<<pin)!=0).then_some(levels&(1u128<<pin)!=0);
         let pins=self.gpio.keys().map(|&p|(p,value(p))).collect();
         self.observe_many(cycle,pins);
         let controls:Vec<_>=self.transport.control_pins().map(|p|(p,value(p))).collect();
         for (pin,level) in controls { self.transport.gpio_control(pin,level); }
     }
-    pub(crate) fn avr_inputs(&mut self)->(u32,u32) {
+    pub(crate) fn avr_inputs(&mut self)->(u128,u128) {
         self.ready.clear();self.released.clear();
         self.driven.iter().fold((0,0),|(mask,levels),(&pin,&value)|
-            (mask|(1u32<<pin),levels|if value {1u32<<pin} else {0}))
+            (mask|(1u128<<pin),levels|if value {1u128<<pin} else {0}))
     }
     pub(crate) fn avr_tick(&mut self,cycle:u64) { self.advance(cycle); }
+    pub(crate) fn avr_uart_rx(&mut self,cycle:u64,accept:impl Fn(u8)->bool)->Vec<UartInput>{self.transport.uart_rx_where(cycle,accept)}
     pub(crate) fn avr_pwm(&mut self,cycle:u64,pin:u8,signal:Option<(f64,u32)>) {
         self.transport.avr_pwm(cycle,pin,signal);
         if self.pwm.get(&pin).copied().flatten()==signal {return}
@@ -239,7 +240,8 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-    pub(crate) fn avr_adc_inputs(&self)->Result<Vec<(u8,u32)>,String>{self.transport.avr_adc_inputs()}
+    pub(crate) fn avr_adc_inputs(&self,chip:Chip)->Result<Vec<(u8,u32)>,String>{self.transport.avr_adc_inputs(chip)}
+    pub(crate) fn avr_spi(&mut self,chip:Chip,cs:u128,byte:u8)->u8{let(sclk,mosi,miso,_)=chip.avr_spi_pins();self.transport.spi_transfer_mask(0,1u128<<sclk,1u128<<mosi,Some(miso),cs,&[byte],1)[0]}
     pub(crate) fn avr_adc_sample(&mut self,cycle:u64,pin:u8,raw:u16){self.transport.avr_adc_sample(cycle,pin,raw);}
     pub(crate) fn snapshot(&self)->Value{
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();
@@ -252,7 +254,7 @@ impl VirtualBoard {
     pub(crate) fn trace_stop(&mut self){self.trace.stop(self.now);}
     pub(crate) fn trace_read(&self)->Value{self.trace.snapshot(self.now)}
     pub(crate) fn trace_vcd(&self)->String{self.trace.vcd(self.hz,self.now)}
-    pub(crate) fn uart_capture(&mut self,enabled:bool){self.uart_capture=enabled;if enabled{for q in &mut self.uart{q.clear();}self.uart_dropped=[0;3];}}
+    pub(crate) fn uart_capture(&mut self,enabled:bool){self.uart_capture=enabled;if enabled{for q in &mut self.uart{q.clear();}self.uart_dropped=[0;4];}}
     pub(crate) fn uart_read(&mut self,port:u8)->Value{
         let i=port as usize;let data:Vec<_>=self.uart[i].drain(..).collect();
         json!({"port":port,"bytes":data,"dropped":std::mem::take(&mut self.uart_dropped[i])})
@@ -269,7 +271,7 @@ impl BoardModel for Adapter{
     fn spi_transfer_pins(&mut self,host:u8,pins:SpiPins,tx:&[u8],rx_len:usize)->Vec<u8>{self.0.borrow_mut().transport.spi_transfer(host,pins,tx,rx_len)}
     fn uart_tx(&mut self,cycle:u64,route:UartRoute,byte:u8){
         let mut b=self.0.borrow_mut();let port=route.port;
-        if b.uart_capture&&port<3{if b.uart[port].len()==65536{b.uart[port].pop_front();b.uart_dropped[port]=b.uart_dropped[port].saturating_add(1);}b.uart[port].push_back(byte);}
+        if b.uart_capture&&port<4{if b.uart[port].len()==65536{b.uart[port].pop_front();b.uart_dropped[port]=b.uart_dropped[port].saturating_add(1);}b.uart[port].push_back(byte);}
         b.transport.uart_tx(cycle,route,byte);
     }
     fn uart_rx(&mut self,cycle:u64)->Vec<UartInput>{self.0.borrow_mut().transport.uart_rx(cycle)}

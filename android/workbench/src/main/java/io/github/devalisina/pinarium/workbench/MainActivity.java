@@ -324,7 +324,7 @@ public final class MainActivity extends Activity {
         if (busy || !"idle".equals(mode)) return;
         try {
             JSONObject c = new JSONObject(editor.getText().toString());
-            boolean avr=c.getString("board").startsWith("arduino-");
+            boolean avr=isAvr(c.getString("board"));
             if (!avr && rom == null) throw new IllegalArgumentException("Choose a ROM ELF or load the demo");
             List<SimulationWorker.Image> selected = new ArrayList<>();
             for (FlashRow row : images) if (row.source != null)
@@ -345,7 +345,8 @@ public final class MainActivity extends Activity {
         refreshControls();
         if (tab == 2) renderMonitor();
     }
-    private boolean avrBoard(){return chip!=null && chip.getSelectedItem()!=null && chip.getSelectedItem().toString().startsWith("arduino-");}
+    private static boolean isAvr(String board){return board.startsWith("arduino-")||board.equals("digispark");}
+    private boolean avrBoard(){return chip!=null && chip.getSelectedItem()!=null && isAvr(chip.getSelectedItem().toString());}
     private void refreshControls() {
         boolean idle = !busy && "idle".equals(mode);
         boolean running = "running".equals(mode), paused = "paused".equals(mode);

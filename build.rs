@@ -12,10 +12,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", sim.display());
     println!("cargo:rerun-if-changed={}", cores.display());
     fs::write(out.join("sim_core_config.h"),
-        "#ifndef __SIM_CORE_CONFIG_H__\n#define __SIM_CORE_CONFIG_H__\n#define CONFIG_SIMAVR_VERSION \"1.7\"\n#define CONFIG_MEGA328 1\n#endif\n").unwrap();
+        "#ifndef __SIM_CORE_CONFIG_H__\n#define __SIM_CORE_CONFIG_H__\n#define CONFIG_SIMAVR_VERSION \"1.7\"\n#define CONFIG_MEGA328 1\n#define CONFIG_MEGA168 1\n#define CONFIG_MEGA1280 1\n#define CONFIG_MEGA2560 1\n#define CONFIG_TINY85 1\n#endif\n").unwrap();
     fs::write(out.join("sim_core_decl.h"),
-        "#include \"sim_core_config.h\"\nextern avr_kind_t mega328;\nextern avr_kind_t *avr_kind[];\n#ifdef AVR_KIND_DECL\navr_kind_t *avr_kind[] = { &mega328, NULL };\n#endif\n").unwrap();
-    for (name, source) in [("mega328.c", "sim_mega328.c"), ("megax8.c", "sim_megax8.c")] {
+        "#include \"sim_core_config.h\"\nextern avr_kind_t mega328, mega168, mega1280, mega2560, tiny85;\nextern avr_kind_t *avr_kind[];\n#ifdef AVR_KIND_DECL\navr_kind_t *avr_kind[] = { &mega328, &mega168, &mega1280, &mega2560, &tiny85, NULL };\n#endif\n").unwrap();
+    for (name, source) in [("mega328.c", "sim_mega328.c"), ("megax8.c", "sim_megax8.c"), ("mega168.c","sim_mega168.c"), ("mega1280.c","sim_mega1280.c"), ("mega2560.c","sim_mega2560.c"), ("tiny85.c","sim_tiny85.c"), ("tinyx5.c","sim_tinyx5.c")] {
         fs::write(out.join(name), format!("#define AVR_CORE 1\n#include \"{source}\"\n")).unwrap();
     }
 
@@ -34,8 +34,8 @@ fn main() {
     build.include(&sim).include(&simavr).include(&cores).include(&out)
         .flag_if_supported("-std=gnu11")
         .warnings(false)
-        .file("native/avr.c").file(out.join("mega328.c")).file(out.join("megax8.c"))
-        .file(out.join("avr_twi.c"));
+        .file("native/avr.c").file(out.join("avr_twi.c"));
+    for core in ["mega328","megax8","mega168","mega1280","mega2560","tiny85","tinyx5"] {build.file(out.join(format!("{core}.c")));}
     for file in [
         "avr_acomp", "avr_adc", "avr_bitbang", "avr_eeprom", "avr_extint",
         "avr_flash", "avr_ioport", "avr_spi", "avr_timer",

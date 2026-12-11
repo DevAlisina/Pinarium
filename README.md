@@ -2,11 +2,11 @@
 
 An embeddable simulation library for embedded systems, combining microcontroller emulation with configurable virtual hardware.
 
-Pinarium runs ESP32-family and ATmega328P firmware against virtual circuits. It provides a Rust library, a C ABI and an Android SDK, together with a command-line runner and the Android Workbench client. The processor backends use [esp32sim](https://github.com/mikroverk/esp32sim) and [simavr](https://github.com/buserror/simavr).
+Pinarium runs ESP32-family and AVR firmware against virtual circuits. It provides a Rust library, a C ABI and an Android SDK, together with a command-line runner and the Android Workbench client. The processor backends use [esp32sim](https://github.com/mikroverk/esp32sim) and [simavr](https://github.com/buserror/simavr).
 
 ## Features
 
-- ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets, Arduino UNO R3 and Nano (ATmega328P).
+- ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets, Arduino UNO R3, Nano, Mega 2560, Mega 1280, Pro Mini, Duemilanove and Digispark targets.
 - Digital signal networks, scheduled transitions and configurable hardware models.
 - Routed I²C, SPI, UART, RMT, ADC and PWM; I²S PCM input and supported audio capture.
 - Logic capture, VCD export, processor breakpoints, word watchpoints and memory inspection.
