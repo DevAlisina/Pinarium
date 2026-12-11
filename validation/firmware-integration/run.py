@@ -101,7 +101,7 @@ def main():
     parser.add_argument("--rom", type=Path, required=True)
     parser.add_argument("--firmware", type=Path, required=True, help="ESP-IDF build directory")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--max-steps", type=int, default=150_000_000)
+    parser.add_argument("--max-steps", type=int, default=1_200_000_000)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     suite = Path(__file__).resolve().parent
@@ -113,6 +113,7 @@ def main():
     uart1 = {}
     steps, injected, dropped = 0, 0, 0
     button_sent = False
+    tx_captured = False
     started = time.monotonic()
     try:
         session = Session(args.library, suite / "circuit.json")
@@ -138,9 +139,12 @@ def main():
                 if b"BUTTON_READY" in uart and not button_sent:
                     session.check("pn_set_parameter", b"button", b"pressed", b"true")
                     button_sent = True
+                if b"RESULT audio_tx " in uart and not tx_captured:
+                    audio, rate, frames = session.audio()
+                    tx_captured = True
                 if b"AUDIO_RX_READY" in uart and injected < 32768:
                     accepted = SIZE()
-                    session.check("pn_push_pcm", 0, pcm, 1024, C.byref(accepted))
+                    session.check("pn_push_pcm", 1, pcm, 1024, C.byref(accepted))
                     injected += accepted.value
                 batch = session.json("pn_take_events")
                 dropped += batch["dropped"]
@@ -172,7 +176,7 @@ def main():
                         (args.output / "signals.vcd").write_text(value["vcd"])
                     elif name == "uart1":
                         uart1 = value
-                    elif name == "audio":
+                    elif name == "audio" and not tx_captured:
                         audio, rate, frames = value
                     elif name == "clock":
                         report["cycles"], report["clock_hz"] = value
@@ -220,7 +224,7 @@ def main():
     tx = bytes(uart1.get("bytes", []))
     checks["uart.controller_1"] = b"\x50\x4e\x00\xa5\xff" in tx
     samples = [v[0] for v in struct.iter_unpack("<h", audio[:len(audio)//2*2])]
-    checks["audio.capture"] = rate > 0 and frames > 0 and len(samples) >= 128
+    checks["audio.capture"] = rate == 16000 and frames > 0 and len(samples) >= 128
     checks["audio.waveform"] = bool(samples) and max(samples) > 5000 and min(samples) < -5000
     checks["audio.input_queued"] = injected > 0
     transitions = {(v["net"], v["level"]) for v in trace.get("samples", [])}

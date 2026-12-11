@@ -38,6 +38,9 @@ static bool wait_level(gpio_num_t pin, int level, int64_t deadline)
 
 static bool distance_test(void)
 {
+    CHECK(gpio_reset_pin(GPIO_NUM_4));
+    CHECK(gpio_reset_pin(GPIO_NUM_5));
+    CHECK(gpio_reset_pin(GPIO_NUM_6));
     CHECK(gpio_set_direction(GPIO_NUM_4, GPIO_MODE_OUTPUT));
     CHECK(gpio_set_direction(GPIO_NUM_5, GPIO_MODE_INPUT));
     CHECK(gpio_set_direction(GPIO_NUM_6, GPIO_MODE_OUTPUT));
@@ -47,9 +50,15 @@ static bool distance_test(void)
     delay_us(20);
     CHECK(gpio_set_level(GPIO_NUM_4, 0));
     int64_t deadline = esp_timer_get_time() + 30000;
-    if (!wait_level(GPIO_NUM_5, 1, deadline)) return false;
+    if (!wait_level(GPIO_NUM_5, 1, deadline)) {
+        puts("ECHO_RISE_TIMEOUT");
+        return false;
+    }
     int64_t start = esp_timer_get_time();
-    if (!wait_level(GPIO_NUM_5, 0, deadline)) return false;
+    if (!wait_level(GPIO_NUM_5, 0, deadline)) {
+        puts("ECHO_FALL_TIMEOUT");
+        return false;
+    }
     int64_t width = esp_timer_get_time() - start;
     printf("ECHO_US %lld\n", (long long)width);
     bool ok = width >= 2700 && width <= 3150;
@@ -59,6 +68,7 @@ static bool distance_test(void)
 
 static bool button_test(void)
 {
+    CHECK(gpio_reset_pin(GPIO_NUM_3));
     CHECK(gpio_set_direction(GPIO_NUM_3, GPIO_MODE_INPUT));
     if (gpio_get_level(GPIO_NUM_3) != 0) return false;
     puts("BUTTON_READY");
@@ -71,6 +81,7 @@ static bool pwm_test(void)
     const gpio_num_t outputs[] = {15, 16, 17, 18, 21};
     const int levels[] = {1, 1, 0, 0, 1};
     for (size_t i = 0; i < sizeof(outputs) / sizeof(outputs[0]); ++i) {
+        CHECK(gpio_reset_pin(outputs[i]));
         CHECK(gpio_set_direction(outputs[i], GPIO_MODE_OUTPUT));
         CHECK(gpio_set_level(outputs[i], levels[i]));
     }
@@ -144,6 +155,7 @@ static bool tft_send(spi_device_handle_t device, int dc, const uint8_t *data, si
 
 static bool tft_test(void)
 {
+    CHECK(gpio_reset_pin(GPIO_NUM_14));
     CHECK(gpio_set_direction(GPIO_NUM_14, GPIO_MODE_OUTPUT));
     spi_bus_config_t bus = {
         .mosi_io_num = 11, .miso_io_num = -1, .sclk_io_num = 10,
@@ -204,48 +216,79 @@ static bool uart_test(void)
     return n == sizeof(sent) && memcmp(sent, received, sizeof(sent)) == 0;
 }
 
-static bool audio_test(void)
+static bool audio_tx_test(void)
 {
-    i2s_chan_handle_t tx = NULL, rx = NULL;
-    i2s_chan_config_t channels = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    channels.dma_desc_num = 4;
-    channels.dma_frame_num = 128;
-    CHECK(i2s_new_channel(&channels, &tx, &rx));
+    i2s_chan_handle_t tx = NULL;
+    i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    channel.dma_desc_num = 4;
+    channel.dma_frame_num = 128;
+    CHECK(i2s_new_channel(&channel, &tx, NULL));
     i2s_std_config_t config = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {
             .mclk = I2S_GPIO_UNUSED, .bclk = 42, .ws = 2,
-            .dout = 47, .din = 48
+            .dout = 47, .din = I2S_GPIO_UNUSED
         }
     };
     CHECK(i2s_channel_init_std_mode(tx, &config));
-    CHECK(i2s_channel_init_std_mode(rx, &config));
-    CHECK(i2s_channel_enable(tx));
-    CHECK(i2s_channel_enable(rx));
-    puts("AUDIO_RX_READY");
-    fflush(stdout);
-    int16_t input[256], output[256];
-    bool tx_ok = true, rx_ok = false;
-    size_t written = 0, received = 0;
+    int16_t output[256];
     for (int i = 0; i < 128; ++i) {
         int16_t value = (i % 32 < 16) ? 12000 : -12000;
         output[2*i] = output[2*i+1] = value;
     }
-    for (int chunk = 0; chunk < 12; ++chunk) {
+    size_t loaded = 0;
+    CHECK(i2s_channel_preload_data(tx, output, sizeof(output), &loaded));
+    printf("AUDIO_TX_PRELOAD %u\n", (unsigned)loaded);
+    CHECK(i2s_channel_enable(tx));
+    bool ok = loaded == sizeof(output);
+    for (int chunk = 0; chunk < 4; ++chunk) {
+        size_t written = 0;
         esp_err_t err = i2s_channel_write(tx, output, sizeof(output), &written, 100);
-        if (err != ESP_OK || written != sizeof(output)) tx_ok = false;
-        err = i2s_channel_read(rx, input, sizeof(input), &received, 100);
+        printf("AUDIO_TX %d %s %u\n", chunk, esp_err_to_name(err), (unsigned)written);
+        if (err != ESP_OK || written != sizeof(output)) ok = false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(32));
+    CHECK(i2s_channel_disable(tx));
+    CHECK(i2s_del_channel(tx));
+    return ok;
+}
+
+static bool audio_rx_test(void)
+{
+    i2s_chan_handle_t rx = NULL;
+    i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    channel.dma_desc_num = 4;
+    channel.dma_frame_num = 128;
+    CHECK(i2s_new_channel(&channel, NULL, &rx));
+    i2s_std_config_t config = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED, .bclk = 12, .ws = 35,
+            .dout = I2S_GPIO_UNUSED, .din = 48
+        }
+    };
+    CHECK(i2s_channel_init_std_mode(rx, &config));
+    puts("AUDIO_RX_READY");
+    fflush(stdout);
+    CHECK(i2s_channel_enable(rx));
+    bool matched = false;
+    for (int chunk = 0; chunk < 6; ++chunk) {
+        int16_t input[256] = {0};
+        size_t received = 0;
+        esp_err_t err = i2s_channel_read(rx, input, sizeof(input), &received, 100);
+        printf("AUDIO_RX %d %s %u\n", chunk, esp_err_to_name(err), (unsigned)received);
         if (err == ESP_OK) {
             for (size_t i = 0; i + 1 < received / sizeof(int16_t); i += 2) {
-                if (input[i] == 4321 && input[i+1] == -2345) rx_ok = true;
+                if (input[i] == 4321 && input[i+1] == -2345) matched = true;
             }
         }
+        if (matched) break;
     }
-    vTaskDelay(pdMS_TO_TICKS(50));
-    result("audio_tx", tx_ok);
-    result("audio_rx", rx_ok);
-    return tx_ok && rx_ok;
+    CHECK(i2s_channel_disable(rx));
+    CHECK(i2s_del_channel(rx));
+    return matched;
 }
 
 void app_main(void)
@@ -260,7 +303,11 @@ void app_main(void)
     result("tft", tft_test());
     result("adc", adc_test());
     result("uart", uart_test());
-    result("i2s", audio_test());
+    bool audio_tx = audio_tx_test();
+    result("audio_tx", audio_tx);
+    bool audio_rx = audio_rx_test();
+    result("audio_rx", audio_rx);
+    result("i2s", audio_tx && audio_rx);
     puts("SUITE_DONE");
     fflush(stdout);
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
