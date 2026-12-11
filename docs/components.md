@@ -90,3 +90,33 @@ Set the runtime parameter `temperature_c` to a JSON number through `pn_set_param
 | voltage-source | ADC | volts (0–3.3) | Analog voltage input to the backend ADC conversion model |
 
 DHT and 1-Wire require a pulled-up net with the MCU terminal configured as open-drain. DS18B20 models an externally powered single device with a fixed ROM ID; conversion time follows the selected resolution. Storage is session-local; use software-controlled chip select for command streams spanning SPI transfers. NOR program and erase complete immediately. SD SPI supports single-block commands and starts with zero-filled sectors. TFT uses the backend DCS pixel model and a dedicated software-driven D/C GPIO. The ADC voltage model represents a source at a pad rather than a general electrical circuit solver.
+
+## Robotics hardware
+
+| Model | Interface | Runtime parameters and state |
+| --- | --- | --- |
+| l298n, l293d | ENA, IN1, IN2, ENB, IN3, IN4 | Two H-bridge modes and signed normalized drive |
+| drv8833 | SLEEP_N, AIN1, AIN2, BIN1, BIN2 | Two bridge modes and normalized drive from input PWM |
+| drv8825 | STEP, DIR, ENABLE_N, RESET_N, SLEEP_N, MODE0–2 | Enabled step edges and position in full-step units |
+| 28byj-48 | IN1–IN4 (ULN2003 coil inputs) | Energized coils, half-step position and nominal shaft angle |
+| wheel-encoder | A, B | step (-1 or 1), quadrature phase and edge count |
+| tcrt5000-digital | OUT | reflectance and threshold (0–1), detection and comparator level |
+| hall-switch | OUT | detected; active-low open-collector drive |
+| qtr-analog | ADC | reflectance (0–1), inverse normalized ADC source and observations |
+| as5600 | I²C 0x36 | angle_deg, magnet_detected; 12-bit raw/adjusted angle and status registers |
+| pca9685 | I²C 0x40–0x6F | MODE1/MODE2, prescaler, auto-increment, individual/all-channel PWM registers and channel pulse widths |
+| ina219 | I²C 0x40–0x4F | bus_voltage_v, current_a; shunt voltage, bus voltage, configuration, calibration, current and power registers |
+
+H-bridge commands describe normalized motor drive, not measured torque or speed. A PWM input is represented by its sampled duty; combined input duties are an average approximation. DRV8825 counts logical motion in 1/32 full-step units. It does not model coil current, wake-up latency or the internal electrical indexer. The ULN2003/28BYJ-48 model interprets valid coil phase transitions; its nominal 4096 half-steps per revolution do not represent gearbox tolerances or mechanical load.
+
+Wheel encoder motion is supplied by the host: change the step parameter by one and execute the guest between transitions. Reflectance is supplied by the host, with 0 meaning dark/weak reflection and 1 meaning bright/strong reflection; digital polarity is configurable. Use a pulled-up net for the open-collector Hall output.
+
+AS5600 models position reads and volatile zero/range configuration; OTP programming and magnetic dynamics are outside its scope. PCA9685 exposes the 16 channel waveforms as state (frequency, duty and pulse width) rather than separate digital net terminals. The modeled oscillator is 25 MHz; external clock, alternate I²C addresses and output-enable wiring are not simulated. INA219 uses an ideal host-specified shunt/current and immediate conversions; the current and power register scale follows the guest calibration.
+
+### Hardware references
+
+- [Pololu QTR reflectance sensor application note](https://www.pololu.com/docs/0J13/all)
+- [DRV8833 carrier](https://www.pololu.com/product/2130) and [DRV8825 carrier](https://www.pololu.com/product/2132/)
+- [PCA9685 servo controller](https://learn.adafruit.com/16-channel-pwm-servo-driver)
+- [AS5600 register interface](https://adafruit.github.io/Adafruit_AS5600/html/_adafruit___a_s5600_8h.html)
+- [INA219 current monitor](https://www.ti.com/product/INA219)

@@ -4,3 +4,4 @@ pub mod peripheral;
 pub mod sensors;
 pub mod storage;
 pub mod display;
+pub mod robotics;

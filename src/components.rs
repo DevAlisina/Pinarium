@@ -51,6 +51,7 @@ impl Default for ComponentRegistry {
             }).expect("unique built-in model");
         }
         crate::models::digital::register(&mut registry);
+        crate::models::robotics::register_digital(&mut registry);
         registry.register("digital-io",crate::signal::digital_io).expect("unique model");
         crate::models::sensors::register_digital(&mut registry);
         registry

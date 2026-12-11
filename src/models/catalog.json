@@ -1350,5 +1350,17 @@
         "maximum": 3.3
       }
     }
-  }
+  },
+  {"name":"l298n","bus":"","terminals":["ENA","IN1","IN2","ENB","IN3","IN4"],"defaults":{},"runtime":[],"address":0,"fields":{}},
+  {"name":"l293d","bus":"","terminals":["ENA","IN1","IN2","ENB","IN3","IN4"],"defaults":{},"runtime":[],"address":0,"fields":{}},
+  {"name":"drv8833","bus":"","terminals":["SLEEP_N","AIN1","AIN2","BIN1","BIN2"],"defaults":{},"runtime":[],"address":0,"fields":{}},
+  {"name":"drv8825","bus":"","terminals":["STEP","DIR","ENABLE_N","RESET_N","SLEEP_N","MODE0","MODE1","MODE2"],"defaults":{},"runtime":[],"address":0,"fields":{}},
+  {"name":"28byj-48","bus":"","terminals":["IN1","IN2","IN3","IN4"],"defaults":{},"runtime":[],"address":0,"fields":{}},
+  {"name":"wheel-encoder","bus":"","terminals":["A","B"],"defaults":{"phase":0},"runtime":["step"],"address":0,"fields":{"phase":{"type":"integer","configuration":true,"runtime":false,"minimum":0,"maximum":3},"step":{"type":"integer","configuration":false,"runtime":true,"enum":[-1,1],"minimum":-1,"maximum":1}}},
+  {"name":"tcrt5000-digital","bus":"","terminals":["OUT"],"defaults":{"reflectance":0.5,"threshold":0.5,"active_high":false},"runtime":["reflectance","threshold"],"address":0,"fields":{"reflectance":{"type":"number","configuration":true,"runtime":true,"minimum":0,"maximum":1},"threshold":{"type":"number","configuration":true,"runtime":true,"minimum":0,"maximum":1},"active_high":{"type":"boolean","configuration":true,"runtime":false}}},
+  {"name":"hall-switch","bus":"","terminals":["OUT"],"defaults":{"detected":false},"runtime":["detected"],"address":0,"fields":{"detected":{"type":"boolean","configuration":true,"runtime":true}},"wiring":{"pull":"up"}},
+  {"name":"qtr-analog","bus":"adc","terminals":[],"defaults":{"reflectance":0.5},"runtime":["reflectance"],"address":0,"fields":{"reflectance":{"type":"number","configuration":true,"runtime":true,"minimum":0,"maximum":1}}},
+  {"name":"as5600","bus":"i2c","terminals":[],"defaults":{"angle_deg":0,"magnet_detected":true},"runtime":["angle_deg","magnet_detected"],"address":54,"fields":{"angle_deg":{"type":"number","configuration":true,"runtime":true,"minimum":0,"maximum":360},"magnet_detected":{"type":"boolean","configuration":true,"runtime":true}},"addresses":[54]},
+  {"name":"pca9685","bus":"i2c","terminals":[],"defaults":{},"runtime":[],"address":64,"fields":{},"addresses":[64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111]},
+  {"name":"ina219","bus":"i2c","terminals":[],"defaults":{"bus_voltage_v":5,"current_a":0,"shunt_ohms":0.1},"runtime":["bus_voltage_v","current_a"],"address":64,"fields":{"bus_voltage_v":{"type":"number","configuration":true,"runtime":true,"minimum":0,"maximum":26},"current_a":{"type":"number","configuration":true,"runtime":true,"minimum":-20,"maximum":20},"shunt_ohms":{"type":"number","configuration":true,"runtime":false,"minimum":0.001,"maximum":1}},"addresses":[64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79]}
 ]

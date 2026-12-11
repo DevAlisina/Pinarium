@@ -68,6 +68,7 @@ impl Default for DeviceRegistry {
         crate::models::sensors::register_peripheral(&mut registry);
         crate::models::storage::register(&mut registry);
         crate::models::display::register(&mut registry);
+        crate::models::robotics::register_peripheral(&mut registry);
         registry
     }
 }
