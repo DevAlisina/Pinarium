@@ -48,8 +48,8 @@ pub(crate) struct VirtualBoard {
     unstable:bool,
 }
 fn gpio(endpoint:&str,chip:Chip)->Option<u8>{
-    let pin=endpoint.strip_prefix("esp32.GPIO")?.parse::<u8>().ok()?;
-    (chip.valid_gpio(pin)&&endpoint==format!("esp32.GPIO{pin}")).then_some(pin)
+    let pin=endpoint.strip_prefix(chip.gpio_prefix())?.parse::<u8>().ok()?;
+    (chip.valid_gpio(pin)&&endpoint==format!("{}{pin}",chip.gpio_prefix())).then_some(pin)
 }
 impl Circuit {
     pub fn from_json(source:&str)->Result<Self,String>{serde_json::from_str(source).map_err(|e|e.to_string())}
@@ -60,7 +60,7 @@ impl Circuit {
         let mut devices=BTreeMap::new();
         let mut terminals=BTreeMap::new();
         for spec in self.components{
-            if spec.id.is_empty()||spec.id.contains('.')||spec.id=="esp32"{return Err("invalid component id".into())}
+            if spec.id.is_empty()||spec.id.contains('.')||(spec.id=="esp32"||spec.id=="avr"){return Err("invalid component id".into())}
             let model=registry.create(spec.model)?;
             for &(name,direction) in model.terminals(){
                 terminals.insert(format!("{}.{name}",spec.id),Terminal{id:spec.id.clone(),name:name.into(),direction});
@@ -182,7 +182,7 @@ impl VirtualBoard {
         self.advance(cycle);let mut changes=Vec::new();
         for (pin,level) in levels{
             let Some(&n)=self.gpio.get(&pin)else{continue};
-            let name=format!("esp32.GPIO{pin}");let drive=level.map(Drive::from).unwrap_or_default();
+            let name=self.nets[n].gpio.iter().find(|(p,_)|*p==pin).unwrap().1.clone();let drive=level.map(Drive::from).unwrap_or_default();
             if self.nets[n].drives.get(&name).is_some_and(|old|*old!=drive){
                 self.events.borrow_mut().push(cycle,"gpio-output",format!("GPIO{pin}"),json!({"level":level}));
                 changes.push((n,name,drive));
@@ -217,6 +217,36 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_levels(&mut self, cycle:u64, enabled:u32, levels:u32) {
+        let value=|pin:u8| (enabled&(1u32<<pin)!=0).then_some(levels&(1u32<<pin)!=0);
+        let pins=self.gpio.keys().map(|&p|(p,value(p))).collect();
+        self.observe_many(cycle,pins);
+        let controls:Vec<_>=self.transport.control_pins().map(|p|(p,value(p))).collect();
+        for (pin,level) in controls { self.transport.gpio_control(pin,level); }
+    }
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_inputs(&mut self)->(u32,u32) {
+        self.ready.clear();self.released.clear();
+        self.driven.iter().fold((0,0),|(mask,levels),(&pin,&value)|
+            (mask|(1u32<<pin),levels|if value {1u32<<pin} else {0}))
+    }
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_tick(&mut self,cycle:u64) { self.advance(cycle); }
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_pwm(&mut self,cycle:u64,pin:u8,signal:Option<(f64,u32)>) {
+        self.transport.avr_pwm(cycle,pin,signal);
+        if self.pwm.get(&pin).copied().flatten()==signal {return}
+        self.pwm.insert(pin,signal);
+        if let Some(&n)=self.gpio.get(&pin) {
+            for t in &self.nets[n].listeners {self.devices.get_mut(&t.id).unwrap().model.pwm(&t.name,signal);}
+            self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
+        }
+    }
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_adc_inputs(&self)->Result<Vec<(u8,u32)>,String>{self.transport.avr_adc_inputs()}
+    #[cfg(feature = "avr")]
+    pub(crate) fn avr_adc_sample(&mut self,cycle:u64,pin:u8,raw:u16){self.transport.avr_adc_sample(cycle,pin,raw);}
     pub(crate) fn snapshot(&self)->Value{
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();
         let nets:BTreeMap<_,_>=self.nets.iter().map(|n|(&n.id,json!({"level":n.level,"endpoints":n.endpoints,"drivers":n.drives}))).collect();

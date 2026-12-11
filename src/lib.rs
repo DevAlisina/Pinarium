@@ -18,3 +18,8 @@ pub use session::{Session, RunState, SessionState};
 pub use components::ComponentRegistry;
 pub use transport::DeviceRegistry;
 pub use backend::Chip;
+
+#[cfg(feature = "avr")]
+mod avr;
+#[cfg(feature = "avr")]
+mod avr_firmware;

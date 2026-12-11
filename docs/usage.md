@@ -4,7 +4,7 @@ Build the library with `cargo build --release` and run its tests with `cargo tes
 
 ## Circuit configuration
 
-The [circuit format reference](circuit.md) defines the complete JSON contract. A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>`. Connections form undirected digital nets, including component-to-component links. Named nets specify pulls and open-drain drivers. See [signal networks and debugging](debug.md). Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
+The [circuit format reference](circuit.md) defines the complete JSON contract. A circuit selects a [supported microcontroller](targets.md) and specifies digital components, signal connections and optional routed peripherals. See [ultrasonic.json](../examples/ultrasonic.json) and [peripherals.json](../examples/peripherals.json). GPIO references use `esp32.GPIO<N>` or `avr.GPIO<N>` according to the target. Connections form undirected digital nets, including component-to-component links. Named nets specify pulls and open-drain drivers. See [signal networks and debugging](debug.md). Bus endpoints reserve their signal pins; I²C and SPI devices can share the corresponding controller signal lines.
 
 | Digital model | Terminals | Parameters |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ A peripheral entry contains an ID, a typed connection and an optional model conf
 | adc | pin | adc-source | raw: 0–4095 |
 | pwm | pin | pwm-monitor | |
 
-I²C register banks support pointer writes, sequential reads and sequential writes. SPI devices match physical routes and chip select, and return their configured response padded with 0xff. UART pins are named from the MCU's perspective; incoming data is paced at the configured baud. RMT captures decoded transmitted bits. ADC sources supply post-attenuation counts on the selected chip's ADC-capable pins. Hardware PWM and ADC observations are sampled at execution boundaries; PWM duty ranges from 0 to 65535. The I²S API queues stereo input frames per controller and exposes a captured mono PCM tail.
+I²C register banks support pointer writes, sequential reads and sequential writes. SPI devices match physical routes and chip select, and return their configured response padded with 0xff. UART pins are named from the MCU's perspective; incoming data is paced at the configured baud. RMT captures decoded transmitted bits. ADC sources supply post-attenuation counts on the selected chip's ADC-capable pins. PWM duty ranges from 0 to 65535. ESP32 ADC observations are 12-bit; AVR observations are 10-bit. Shared ADC sources use normalized 12-bit counts. The I²S API queues stereo input frames per controller and exposes a captured mono PCM tail.
 
 The [standard component catalog](components.md) lists named hardware models, configuration, signal semantics and state fields. See [component-catalog.json](../examples/component-catalog.json) for a mixed circuit.
 
 ## Session lifecycle
 
-Create a session, load the selected chip's mask ROM ELF from Espressif's esp-rom-elfs package, write the firmware's flash segments at their generated offsets, and boot. The state transitions are:
+Create a session, load the selected target’s firmware, and boot. ESP32 targets require the mask ROM ELF from Espressif's esp-rom-elfs package and firmware flash segments at their generated offsets. AVR targets accept BIN, HEX and AVR ELF program images without a ROM. The state transitions are:
 
 - configuring → ready: boot
 - ready → paused → ready: pause and resume; debugger stops also enter paused
@@ -91,7 +91,11 @@ Event batches have `dropped` and `events` fields. Consumers should tolerate addi
 cargo run --release --bin pinarium -- examples/ultrasonic.json roms/esp32s3_rev0_rom.elf 20000000 0x0:bootloader.bin 0x8000:partition-table.bin 0x10000:app.bin
 ```
 
-UART0 is written to standard output and the component snapshot to standard error.
+UART0 is written to standard output and the component snapshot to standard error. For AVR builds, supply `-` instead of a ROM path:
+
+```sh
+pinarium examples/arduino-uno-r3.json - 2000000 0:firmware.hex
+```
 
 ## Android
 

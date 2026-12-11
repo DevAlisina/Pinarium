@@ -33,9 +33,9 @@ The circuit describes external hardware, not the firmware or its flash layout. R
 
 ## Instances and terminals
 
-Every component has an `id` and a `model` object. Its model's `type` selects a registered factory; the other properties configure that model. Instance IDs are nonempty, unique across components and peripherals, cannot contain a period and cannot be `esp32`. Model-specific options are described in the [catalog](components.md).
+Every component has an `id` and a `model` object. Its model's `type` selects a registered factory; the other properties configure that model. Instance IDs are nonempty, unique across components and peripherals, cannot contain a period and cannot be `esp32` or `avr`. Model-specific options are described in the [catalog](components.md).
 
-MCU endpoints use `esp32.GPIO<N>` for every supported chip. Component endpoints use `<id>.<terminal>`, with the model's exact terminal name. A digital terminal has direction input, output or bidirectional.
+MCU endpoints use `esp32.GPIO<N>` for ESP32 targets and `avr.GPIO<N>` for AVR targets. The selected profile defines the endpoint prefix and pin numbering. Component endpoints use `<id>.<terminal>`, with the model's exact terminal name. A digital terminal has direction input, output or bidirectional.
 
 Each declared component terminal must belong to a connected network. A connection joins two endpoints without imposing direction. Connections sharing an endpoint form the same net, including links between components and between GPIOs. A net containing listeners must have an output-capable terminal or a pull. An MCU input-only pin can receive external signals but cannot drive the network.
 
@@ -67,7 +67,7 @@ A peripheral has an `id`, a required `connection` object and an optional `model`
 | adc | pin | adc-source |
 | pwm | pin | pwm-monitor |
 
-All pin and controller indices are nonnegative integers from the selected chip's capabilities. I²C addresses are 7-bit integers from 8 to 119. SPI MISO may be null or omitted for a write-only device. UART TX/RX names are from the MCU's perspective; baud is the configured line rate.
+All pin and controller indices are nonnegative integers from the selected chip's capabilities. AVR uses fixed bus routing described in [AVR builds](avr.md). I²C addresses are 7-bit integers from 8 to 119. SPI MISO may be null or omitted for a write-only device. UART TX/RX names are from the MCU's perspective; baud is the configured line rate.
 
 I²C devices may share controller signal lines with distinct addresses; SPI devices may share bus signal lines with distinct chip selects. Routed signal pins cannot also belong to digital nets or unrelated transport roles. Output routes must use output-capable GPIOs, and ADC routes must use ADC-capable GPIOs. Some models reserve additional control pins, such as TFT `dc_pin`.
 

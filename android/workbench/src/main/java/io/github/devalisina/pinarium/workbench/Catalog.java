@@ -33,7 +33,11 @@ final class Catalog {
         ArrayList<String> names=new ArrayList<>();
         for(String key:new String[]{"component_models","peripheral_models"}){
             JSONArray list=caps.optJSONArray(key);
-            if(list!=null)for(int i=0;i<list.length();i++)names.add(list.optString(i));
+            if(list!=null)for(int i=0;i<list.length();i++){
+                String name=list.optString(i);Entry entry=entries.get(name);
+                if("avr".equals(caps.optString("architecture"))&&entry!=null&&"rmt".equals(entry.bus))continue;
+                names.add(name);
+            }
         }
         return names.toArray(new String[0]);
     }
@@ -85,12 +89,12 @@ final class Catalog {
             JSONArray p=wires.optJSONArray(i);if(p==null)continue;
             String name=id+"."+terminal;
             String other=name.equals(p.optString(0))?p.optString(1):name.equals(p.optString(1))?p.optString(0):"";
-            if(other.startsWith("esp32.GPIO"))return other.substring(10);
+            if(other.startsWith("esp32.GPIO")||other.startsWith("avr.GPIO"))return other.substring(other.indexOf("GPIO")+4);
         }
         JSONArray nets=c.optJSONArray("nets");
         if(nets!=null)for(int i=0;i<nets.length();i++){
             JSONObject net=nets.optJSONObject(i);if(net==null)continue;JSONArray endpoints=net.optJSONArray("endpoints");if(endpoints==null)continue;
-            boolean matches=false;String pin="";for(int j=0;j<endpoints.length();j++){String end=endpoints.optString(j);if(end.equals(id+"."+terminal))matches=true;if(end.startsWith("esp32.GPIO"))pin=end.substring(10);}
+            boolean matches=false;String pin="";for(int j=0;j<endpoints.length();j++){String end=endpoints.optString(j);if(end.equals(id+"."+terminal))matches=true;if(end.startsWith("esp32.GPIO")||end.startsWith("avr.GPIO"))pin=end.substring(end.indexOf("GPIO")+4);}
             if(matches)return pin;
         }return "";
     }
@@ -99,10 +103,11 @@ final class Catalog {
     }
     static JSONObject connection(Entry e,JSONObject caps)throws JSONException{
         JSONObject c=new JSONObject().put("type",e.bus);
+        boolean avr="avr".equals(caps.optString("architecture"));
         switch(e.bus){
-            case "i2c":return c.put("bus",first(caps,"i2c_buses",0)).put("address",e.address).put("sda",8).put("scl",9);
-            case "spi":return c.put("host",first(caps,"spi_hosts",2)).put("sclk",10).put("mosi",11).put("miso",12).put("cs",13);
-            case "uart":return c.put("tx",17).put("rx",18).put("baud",115200);
+            case "i2c":return c.put("bus",first(caps,"i2c_buses",0)).put("address",e.address).put("sda",avr?18:8).put("scl",avr?19:9);
+            case "spi":return c.put("host",first(caps,"spi_hosts",2)).put("sclk",avr?13:10).put("mosi",11).put("miso",12).put("cs",avr?10:13);
+            case "uart":return c.put("tx",avr?1:17).put("rx",avr?0:18).put("baud",115200);
             case "adc":return c.put("pin",first(caps,"adc_pins",0));
             default:return c.put("pin",4);
         }

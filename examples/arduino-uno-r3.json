@@ -1,0 +1,32 @@
+{
+  "board": "arduino-uno-r3",
+  "components": [
+    {
+      "id": "status",
+      "model": {
+        "type": "led"
+      }
+    },
+    {
+      "id": "sensor",
+      "model": {
+        "type": "hc-sr04",
+        "distance_cm": 50
+      }
+    }
+  ],
+  "connections": [
+    [
+      "avr.GPIO7",
+      "status.IN"
+    ],
+    [
+      "avr.GPIO4",
+      "sensor.TRIG"
+    ],
+    [
+      "sensor.ECHO",
+      "avr.GPIO5"
+    ]
+  ]
+}

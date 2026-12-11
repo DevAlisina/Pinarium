@@ -17,9 +17,16 @@ pub enum Chip {
     Esp32C3,
     #[serde(rename = "esp32-c6")]
     Esp32C6,
+    #[serde(rename = "arduino-uno-r3")]
+    UnoR3,
+    #[serde(rename = "arduino-nano")]
+    Nano,
 }
 
 impl Chip {
+    #[cfg(feature = "avr")]
+    pub const ALL: [Self; 6] = [Self::Esp32, Self::Esp32S3, Self::Esp32C3, Self::Esp32C6, Self::UnoR3, Self::Nano];
+    #[cfg(not(feature = "avr"))]
     pub const ALL: [Self; 4] = [Self::Esp32, Self::Esp32S3, Self::Esp32C3, Self::Esp32C6];
 
     pub fn parse(name: &str) -> Result<Self, String> {
@@ -28,6 +35,10 @@ impl Chip {
             "esp32-s3" => Ok(Self::Esp32S3),
             "esp32-c3" => Ok(Self::Esp32C3),
             "esp32-c6" => Ok(Self::Esp32C6),
+            #[cfg(feature = "avr")]
+            "arduino-uno-r3" => Ok(Self::UnoR3),
+            #[cfg(feature = "avr")]
+            "arduino-nano" => Ok(Self::Nano),
             _ => Err(format!("unsupported board {name}")),
         }
     }
@@ -37,6 +48,8 @@ impl Chip {
             Self::Esp32S3 => "esp32-s3",
             Self::Esp32C3 => "esp32-c3",
             Self::Esp32C6 => "esp32-c6",
+            Self::UnoR3 => "arduino-uno-r3",
+            Self::Nano => "arduino-nano",
         }
     }
     pub const fn clock_hz(self) -> u64 {
@@ -45,10 +58,16 @@ impl Chip {
             Self::Esp32S3 => esp32s3::periph::CPU_HZ,
             Self::Esp32C3 => esp32c3::periph::CPU_HZ,
             Self::Esp32C6 => esp32c6::periph::CPU_HZ,
+            Self::UnoR3 | Self::Nano => 16_000_000,
         }
     }
+    pub const fn is_avr(self) -> bool { matches!(self, Self::UnoR3 | Self::Nano) }
+    pub const fn gpio_prefix(self) -> &'static str {
+        if self.is_avr() { "avr.GPIO" } else { "esp32.GPIO" }
+    }
+    pub const fn rom_required(self) -> bool { !self.is_avr() }
     pub const fn architecture(self) -> &'static str {
-        match self { Self::Esp32 | Self::Esp32S3 => "xtensa", _ => "risc-v" }
+        match self { Self::Esp32 | Self::Esp32S3 => "xtensa", Self::UnoR3 | Self::Nano => "avr", _ => "risc-v" }
     }
     pub const fn cores(self) -> u8 {
         match self { Self::Esp32 | Self::Esp32S3 => 2, _ => 1 }
@@ -59,6 +78,7 @@ impl Chip {
             Self::Esp32S3 => "esp32s3_rev0_rom.elf",
             Self::Esp32C3 => "esp32c3_rev3_rom.elf",
             Self::Esp32C6 => "esp32c6_rev0_rom.elf",
+            Self::UnoR3 | Self::Nano => "",
         }
     }
     pub const fn bootloader_offset(self) -> usize {
@@ -70,6 +90,7 @@ impl Chip {
             Self::Esp32S3 => pin <= 48 && !(22..=25).contains(&pin),
             Self::Esp32C3 => pin <= 21,
             Self::Esp32C6 => pin <= 30,
+            Self::UnoR3 | Self::Nano => pin <= 19,
         }
     }
     pub fn output_gpio(self, pin: u8) -> bool {
@@ -85,19 +106,20 @@ impl Chip {
             Self::Esp32S3 => (1..=20).contains(&pin),
             Self::Esp32C3 => pin <= 5,
             Self::Esp32C6 => pin <= 6,
+            Self::UnoR3 | Self::Nano => (14..=19).contains(&pin),
         }
     }
     pub const fn i2c_buses(self) -> &'static [u8] {
         match self { Self::Esp32 | Self::Esp32S3 => &[0,1], _ => &[0] }
     }
     pub const fn spi_hosts(self) -> &'static [u8] {
-        match self { Self::Esp32 | Self::Esp32S3 => &[2,3], _ => &[2] }
+        match self { Self::Esp32 | Self::Esp32S3 => &[2,3], Self::UnoR3 | Self::Nano => &[0], _ => &[2] }
     }
     pub const fn uart_ports(self) -> &'static [u8] {
-        match self { Self::Esp32 | Self::Esp32S3 => &[0,1,2], _ => &[0,1] }
+        match self { Self::Esp32 | Self::Esp32S3 => &[0,1,2], Self::UnoR3 | Self::Nano => &[0], _ => &[0,1] }
     }
     pub const fn i2s_ports(self) -> &'static [u8] {
-        match self { Self::Esp32 | Self::Esp32S3 => &[0,1], _ => &[0] }
+        match self { Self::Esp32 | Self::Esp32S3 => &[0,1], Self::UnoR3 | Self::Nano => &[], _ => &[0] }
     }
     pub const fn audio_capture(self) -> bool { matches!(self, Self::Esp32S3) }
 
@@ -107,13 +129,16 @@ impl Chip {
             "board": self.name(), "architecture": self.architecture(), "cores": self.cores(),
             "clock_hz": self.clock_hz(), "rom_elf": self.rom_elf(),
             "bootloader_offset": self.bootloader_offset(),
+            "rom_required": self.rom_required(), "gpio_prefix": self.gpio_prefix(),
+            "adc_bits": if self.is_avr() {10} else {12},
+            "firmware_formats": if self.is_avr() {json!(["bin","hex","elf"])} else {json!(["bin"])},
             "gpio_pins": (0..=48).filter(|&p| self.valid_gpio(p)).collect::<Vec<u8>>(),
             "gpio_output_pins": (0..=48).filter(|&p| self.output_gpio(p)).collect::<Vec<u8>>(),
             "adc_pins": (0..=48).filter(|&p| self.adc_gpio(p)).collect::<Vec<u8>>(),
             "i2c_buses": self.i2c_buses(), "spi_hosts": self.spi_hosts(),
             "uart_ports": self.uart_ports(), "i2s_ports": self.i2s_ports(),
             "audio_capture": self.audio_capture(),
-            "pwm": "sampled-frequency-duty", "rmt": "decoded-transmit-bits"
+            "pwm": "sampled-frequency-duty", "rmt": if self.is_avr() {Value::Null} else {json!("decoded-transmit-bits")}
         })
     }
 
@@ -135,6 +160,12 @@ impl Chip {
             Self::Esp32S3 => attach!(esp32s3::machine(MAC)),
             Self::Esp32C3 => attach!(esp32c3::machine(MAC, FLASH)),
             Self::Esp32C6 => attach!(esp32c6::machine(MAC, FLASH)),
+            Self::UnoR3 | Self::Nano => {
+                #[cfg(feature = "avr")]
+                { crate::avr::AvrBackend::new(board).map(|b| Box::new(b) as Box<dyn Backend>) }
+                #[cfg(not(feature = "avr"))]
+                { Err("AVR backend is not enabled in this build".into()) }
+            },
         }
     }
 }
@@ -146,7 +177,7 @@ pub(crate) trait Backend {
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String>;
     fn flash_len(&self) -> usize;
     fn boot(&mut self);
-    fn run(&mut self, budget: u64) -> Stop;
+    fn run(&mut self, budget: u64) -> Result<Stop,String>;
     fn reset(&mut self, requested: bool) -> u32;
     fn cycle(&self) -> u64;
     fn synchronize(&self, board: &mut VirtualBoard);
@@ -167,10 +198,10 @@ impl<S: Soc> Backend for Machine<S> {
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> { Machine::write_flash(self,offset,data) }
     fn flash_len(&self) -> usize { Machine::flash_len(self) }
     fn boot(&mut self) { self.boot_rom(); }
-    fn run(&mut self, budget: u64) -> Stop {
+    fn run(&mut self, budget: u64) -> Result<Stop,String> {
         let result=Machine::run(self,budget);
         self.drain_console();
-        result
+        Ok(result)
     }
     fn reset(&mut self, requested: bool) -> u32 {
         if !requested { self.bus.request_reset(esp_periph::RST_SW_SYS); }

@@ -4,7 +4,7 @@ Workbench is an interactive Android client of the public Pinarium Java SDK. Down
 
 ## Circuit and firmware
 
-Select a board, inspect its capabilities, choose a ROM ELF and flash images at their generated offsets. The built-in ESP32-S3 ultrasonic demo includes all required firmware and ROM files. Circuit follows the [circuit format](circuit.md) and offers a JSON editor, document import/export, engine validation and a device editor for the complete standard model catalog. Digital terminals have GPIO selectors; routed devices have controller and GPIO selectors, address and baud fields. Boolean and numeric model options use typed controls; arrays and maps use JSON inputs. The engine checks model parameters, pin availability, conflicts and controller indices before accepting a device edit.
+Select a board and inspect its capabilities. ESP32 requires a ROM ELF and flash images at their generated offsets. AVR requires one BIN, HEX or ELF program image at offset zero. Available boards come from the native SDK. The built-in ESP32-S3 ultrasonic demo includes all required firmware and ROM files. Circuit follows the [circuit format](circuit.md) and offers a JSON editor, document import/export, engine validation and a device editor for the complete standard model catalog. Digital terminals have GPIO selectors; routed devices have controller and GPIO selectors, address and baud fields. Boolean and numeric model options use typed controls; arrays and maps use JSON inputs. The engine checks model parameters, pin availability, conflicts and controller indices before accepting a device edit.
 
 ## Execution
 

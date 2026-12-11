@@ -11,7 +11,7 @@ Rust application / C host / Android application
        |                         |
     Backend                   VirtualBoard
        |                         |
-    esp32sim             +-------+--------+
+esp32sim / simavr        +-------+--------+
                          |                |
                     Signal nets       Transport
                          |                |
@@ -33,13 +33,13 @@ Rust application / C host / Android application
 | `android/pinarium` | JNI bridge and managed Java API |
 | `android/workbench` | Interactive client of the public Android SDK |
 
-The backend interface is the boundary between Pinarium and esp32sim. Chip-specific pin sets, clocks and controller indices belong to the chip profile. A model implements its own behavior against a digital terminal or transport contract rather than accessing CPU registers directly.
+The backend interface connects the circuit runtime to the selected emulator. Chip-specific pin sets, clocks and controller indices belong to the chip profile. A model implements its own behavior against a digital terminal or transport contract rather than accessing CPU registers directly.
 
 ## Ownership and execution
 
 Each session owns a backend machine, a circuit, model instances and diagnostic queues. The board adapter and session share the same circuit state. Registries supply factories; instances retain independent state. C and Java hosts create, use and destroy a session on one owner thread. Parallel simulations use separate sessions.
 
-Session construction validates the circuit and creates its models. Firmware is supplied as a mask ROM ELF and flash segments during configuration. Boot makes the session runnable. The host advances it with bounded scheduling-step budgets and chooses when to pause, inspect, resume or reset it. See the [native API](usage.md) for the state contract.
+Session construction validates the circuit and creates its models. Firmware is supplied during configuration using the selected target’s image format. ESP32 targets load a mask ROM ELF and flash segments; AVR targets load program memory directly. Boot makes the session runnable. The host advances it with bounded scheduling-step budgets and chooses when to pause, inspect, resume or reset it. See the [native API](usage.md) for the state contract.
 
 The backend's cycle counter is the simulation time reference. Scheduling budgets are not milliseconds or a guaranteed number of CPU cycles. Digital responses are scheduled in virtual cycles; a delayed transition becomes eligible when the machine reaches its deadline. Same-cycle changes are resolved in delta cycles before propagation continues. A guest reset retains the circuit, flash and virtual time; a newly created session represents a fresh power-on configuration.
 
@@ -47,7 +47,7 @@ The backend's cycle counter is the simulation time reference. Scheduling budgets
 
 A digital net connects MCU pins and component terminals. Driver states resolve to low, high, high impedance or conflict, with optional weak pulls and explicit open-drain behavior. The board adapter observes MCU GPIO outputs and returns external input levels and scheduled edges. The engine reports unresolved conflicts without inventing a boolean value.
 
-Routed peripheral models use the controller's transactions and physical routing. I²C, SPI, UART and RMT deliver protocol-level observations or transfers. ADC uses the backend's raw-count or voltage input; PWM reports sampled frequency and duty. These interfaces are distinct from the digital-net graph and reserve their required pins. I²S audio and virtual radio use the backend directly.
+Routed peripheral models use the controller's transactions and physical routing. I²C, SPI, UART and RMT deliver protocol-level observations or transfers. ADC uses the backend's raw-count or voltage input; PWM reports sampled frequency and duty. These interfaces are distinct from the digital-net graph and reserve their required pins. I²S audio and virtual radio use supported backends directly. AVR has fixed bus routing and observes PWM from digital output transitions.
 
 The [circuit contract](circuit.md), [model guide](components.md) and [debugging guide](debug.md) define the corresponding behavior and fidelity.
 

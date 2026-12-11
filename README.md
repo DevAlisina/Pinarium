@@ -2,11 +2,11 @@
 
 An embeddable simulation library for embedded systems, combining microcontroller emulation with configurable virtual hardware.
 
-Pinarium runs ESP32-family firmware against virtual circuits. It provides a Rust library, a C ABI and an Android SDK, together with a command-line runner and the Android Workbench client. The processor backends use [esp32sim](https://github.com/mikroverk/esp32sim).
+Pinarium runs ESP32-family and ATmega328P firmware against virtual circuits. It provides a Rust library, a C ABI and an Android SDK, together with a command-line runner and the Android Workbench client. The processor backends use [esp32sim](https://github.com/mikroverk/esp32sim) and [simavr](https://github.com/buserror/simavr).
 
 ## Features
 
-- ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets.
+- ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets; Arduino UNO R3 and Nano (ATmega328P) with the AVR build feature.
 - Digital signal networks, scheduled transitions and configurable hardware models.
 - Routed I²C, SPI, UART, RMT, ADC and PWM; I²S PCM input and supported audio capture.
 - Logic capture, VCD export, processor breakpoints, word watchpoints and memory inspection.
@@ -24,7 +24,7 @@ cargo build --release
 cargo test
 ```
 
-A simulation requires a circuit definition, the selected target's mask ROM ELF and firmware flash images. See the [native quick start](docs/usage.md) and [example circuits](examples/).
+A simulation requires a circuit definition and firmware for the selected target. ESP32 targets also require a mask ROM ELF. AVR builds accept BIN, Intel HEX and AVR ELF images; see the [AVR build guide](docs/avr.md). See the [native quick start](docs/usage.md) and [example circuits](examples/).
 
 ## Documentation
 
@@ -33,7 +33,8 @@ A simulation requires a circuit definition, the selected target's mask ROM ELF a
 | [Architecture](docs/architecture.md) | Engine boundaries, ownership, time and execution |
 | [Circuit format](docs/circuit.md) | JSON configuration and wiring contract |
 | [Native API](docs/usage.md) | Session lifecycle, C/Rust integration and CLI |
-| [Supported targets](docs/targets.md) | Chip profiles, ROMs and interfaces |
+| [Supported targets](docs/targets.md) | Chip profiles, firmware and interfaces |
+| [AVR builds](docs/avr.md) | Arduino targets, native and Android build requirements |
 | [Hardware models](docs/components.md) | Standard model behavior and configuration |
 | [Model SDK](docs/models.md) | Model descriptors, portable definitions and host extensions |
 | [Signals and debugging](docs/debug.md) | Signal resolution, trace capture and debugger requests |
@@ -48,3 +49,5 @@ The native interface is declared in [pinarium.h](include/pinarium.h). Model meta
 ## Dependencies
 
 esp32sim is distributed under the MIT license. Mask ROMs used by the firmware examples are distributed by Espressif; the Workbench includes the applicable ROM notices.
+
+simavr v1.7 is available under GPL-3.0-or-later. Builds that enable the `avr` feature link simavr and are subject to its license requirements; see [AVR builds](docs/avr.md).

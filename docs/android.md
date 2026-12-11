@@ -34,7 +34,7 @@ try (PinariumSession session = PinariumSession.create(circuitJson)) {
 }
 ```
 
-Flash offsets must match the firmware's generated flash layout. The circuit's board field selects the microcontroller; see [supported targets](targets.md) for ROM names and bootloader offsets. The capabilities JSON reports the selected board and available interfaces. The ROM ELF and firmware are application inputs. Native failures throw `PinariumException`. Calls from the wrong thread, calls after close and invalid Java arguments may throw standard Java exceptions. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup. The [native API contract](usage.md#c-api-contract) defines shared state, timing and buffer semantics.
+Flash offsets must match the firmware's generated flash layout. The circuit's board field selects the microcontroller; see [supported targets](targets.md) for ROM names and bootloader offsets. The capabilities JSON reports the selected board and available interfaces. ESP32 ROM and firmware are application inputs. When `rom_required` is false, omit `loadRom` and pass the AVR program image to `writeFlash(0, imageBytes)`. Native failures throw `PinariumException`. Calls from the wrong thread, calls after close and invalid Java arguments may throw standard Java exceptions. Calls are synchronous; the application controls execution budgets and scheduling. A session owns native memory until `close()` is called. The API implements `AutoCloseable` for deterministic cleanup. The [native API contract](usage.md#c-api-contract) defines shared state, timing and buffer semantics.
 
 | API | Purpose |
 | --- | --- |
@@ -61,7 +61,7 @@ cd android
 ./gradlew :pinarium:assembleRelease :pinarium:publishReleasePublicationToDistributionRepository
 ```
 
-Gradle packages the existing Cargo build and compiles the C JNI bridge. Both shared libraries are checked for 16 KiB ELF segment alignment. The [Workbench](workbench.md) is a standalone Android client of the SDK.
+To enable AVR in a source build, follow the [AVR build guide](avr.md) and add `--features avr` to the Cargo command. Gradle packages the existing Cargo build and compiles the C JNI bridge. Both shared libraries are checked for 16 KiB ELF segment alignment. The [Workbench](workbench.md) is a standalone Android client of the SDK.
 
 ## Host-defined models
 

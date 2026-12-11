@@ -122,11 +122,14 @@ final class SimulationWorker {
             session = PinariumSession.create(circuit);
             JSONObject capabilities = new JSONObject(session.capabilities());
             long capacity = capabilities.getLong("flash_bytes");
-            session.loadRom(read(context, rom, 32 * 1024 * 1024));
+            boolean romRequired=capabilities.optBoolean("rom_required",true);
+            if(romRequired)session.loadRom(read(context, rom, 32 * 1024 * 1024));
+            if(!romRequired && (images.size()!=1 || images.get(0).offset!=0))
+                throw new IOException("AVR requires one firmware image at offset 0");
             List<long[]> ranges = new ArrayList<>();
             for (Image image : images) {
                 if (image.offset < 0 || image.offset >= capacity) throw new IOException("Flash offset outside capacity");
-                byte[] data = read(context, image.source, (int) (capacity - image.offset));
+                byte[] data = read(context, image.source, romRequired?(int)(capacity-image.offset):1024*1024);
                 long end = image.offset + data.length;
                 for (long[] range : ranges) {
                     if (image.offset < range[1] && end > range[0]) throw new IOException("Overlapping flash images");

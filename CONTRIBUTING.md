@@ -58,6 +58,6 @@ A release contains:
 - `pinarium-workbench-<version>.apk`: standalone development client.
 - `SHA256SUMS`: checksums of the distribution files.
 
-Keep dependency versions, ROM retrieval and firmware fixtures aligned with the backend. Review affected contracts and test coverage when changing the upstream revision. Documentation changes alone do not require a package version change.
+Keep dependency versions, ROM retrieval and firmware fixtures aligned with the backend. The [AVR build guide](docs/avr.md) defines the pinned simavr source and feature build. Review affected contracts and test coverage when changing the upstream revision. Documentation changes alone do not require a package version change.
 
 Use focused commits with Conventional Commits subjects, such as `feat(models): add a sensor model`, `fix(core): correct net resolution` or `docs: describe the circuit format`.

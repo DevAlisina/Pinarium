@@ -3,10 +3,11 @@ use std::{fs,io::{self,Write}};
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let args:Vec<_>=std::env::args().collect();
     if args.len()<5 {
-        return Err("usage: pinarium CIRCUIT.json ROM.elf STEPS OFFSET:IMAGE [OFFSET:IMAGE ...]".into());
+        return Err("usage: pinarium CIRCUIT.json ROM.elf|- STEPS OFFSET:IMAGE [OFFSET:IMAGE ...]".into());
     }
     let mut session=Session::new(Circuit::from_json(&fs::read_to_string(&args[1])?)?)?;
-    session.load_rom(&fs::read(&args[2])?)?;
+    if session.chip().rom_required() {session.load_rom(&fs::read(&args[2])?)?;}
+    else if args[2] != "-" {return Err("AVR targets use - in place of ROM.elf".into());}
     let steps:u64=args[3].parse()?;
     for item in &args[4..] {
         let (offset,path)=item.split_once(':').ok_or("expected OFFSET:IMAGE")?;

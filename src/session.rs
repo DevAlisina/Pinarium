@@ -67,14 +67,16 @@ impl Session {
     pub fn write_flash(&mut self,offset:usize,data:&[u8])->Result<(),String>{
         self.require_configuring()?;
         if data.is_empty() { return Err("empty flash image".into()); }
-        let end=offset.checked_add(data.len()).ok_or("flash offset overflow")?;
-        if end>self.machine.flash_len(){return Err("flash image exceeds capacity".into());}
+        if !self.chip.is_avr() {
+            let end=offset.checked_add(data.len()).ok_or("flash offset overflow")?;
+            if end>self.machine.flash_len(){return Err("flash image exceeds capacity".into());}
+        }
         self.machine.write_flash(offset,data)?;
         self.flash_written=true; Ok(())
     }
     pub fn boot(&mut self)->Result<(),String>{
         self.require_configuring()?;
-        if !self.rom_loaded || !self.flash_written {return Err("boot requires ROM and flash".into());}
+        if !self.flash_written || (self.chip.rom_required() && !self.rom_loaded) {return Err("required firmware images have not been loaded".into());}
         self.machine.boot();self.check_host()?; self.set_state(SessionState::Ready); Ok(())
     }
     pub fn pause(&mut self)->Result<(),String>{
@@ -99,12 +101,13 @@ impl Session {
     pub fn run(&mut self,budget:u64)->Result<RunState,String>{
         if self.state!=SessionState::Ready || budget==0 {return Err("session is not runnable or budget is zero".into());}
         let mut result=match self.machine.run(budget) {
-            Stop::MaxInsns=>RunState::BudgetReached,
-            Stop::Halted=>RunState::Halted,
-            Stop::SwReset=>RunState::ResetRequested,
-            Stop::Breakpoint(pc)=>{self.board.borrow_mut().event(self.cycle(),"breakpoint",json!({"pc":pc}));RunState::DebugPaused},
-            Stop::Watch(address,old,new)=>{self.board.borrow_mut().event(self.cycle(),"watchpoint",json!({"address":address,"old":old,"new":new}));RunState::DebugPaused},
-            other=>RunState::Stopped(format!("{other:?}")),
+            Ok(Stop::MaxInsns)=>RunState::BudgetReached,
+            Ok(Stop::Halted)=>RunState::Halted,
+            Ok(Stop::SwReset)=>RunState::ResetRequested,
+            Ok(Stop::Breakpoint(pc))=>{self.board.borrow_mut().event(self.cycle(),"breakpoint",json!({"pc":pc}));RunState::DebugPaused},
+            Ok(Stop::Watch(address,old,new))=>{self.board.borrow_mut().event(self.cycle(),"watchpoint",json!({"address":address,"old":old,"new":new}));RunState::DebugPaused},
+            Err(error)=>RunState::Stopped(error),
+            Ok(other)=>RunState::Stopped(format!("{other:?}")),
         };
         self.machine.synchronize(&mut self.board.borrow_mut());
         if self.board.borrow().unstable(){result=RunState::Stopped("digital net failed to settle".into());}
@@ -144,7 +147,7 @@ impl Session {
         caps["abi"]=json!(1);
         caps["debug"]=json!({"logic_trace":true,"breakpoints":true,"word_watchpoints":true,"registers":true,"memory_words":true,"uart_tx_capture":true,"trace_max_samples":65536});
         caps["signal_nets"]=json!(true);
-        caps["virtual_radio"]=json!({"wifi_ap":true,"ble_elf_hooks":true,"ble_full_controller":self.chip==Chip::Esp32C3});
+        caps["virtual_radio"]=json!({"wifi_ap":!self.chip.is_avr(),"ble_elf_hooks":!self.chip.is_avr(),"ble_full_controller":self.chip==Chip::Esp32C3});
         caps["supported_boards"]=json!(Chip::ALL.map(Chip::name));
         caps["model_catalog"]=self.model_catalog.clone();
         caps["model_catalog_version"]=json!(1);
@@ -208,16 +211,17 @@ mod tests {
     #[test]
     fn every_backend_creates_and_reports_its_capabilities() {
         for chip in Chip::ALL {
-            let pin=if chip==Chip::Esp32 {32} else {1};
+            let pin=if chip.is_avr() {14} else if chip==Chip::Esp32 {32} else {1};
             let circuit=json!({"board":chip.name(),"components":[],"connections":[],"peripherals":[{"id":"adc","connection":{"type":"adc","pin":pin}}]});
             let mut s=Session::new(Circuit::from_json(&circuit.to_string()).unwrap()).unwrap();
             assert_eq!(s.chip(),chip);
             assert_eq!(s.clock_hz(),chip.clock_hz());
             assert_eq!(s.capabilities()["board"],chip.name());
-            assert_eq!(s.capabilities()["flash_bytes"],8<<20);
+            assert_eq!(s.capabilities()["flash_bytes"],if chip.is_avr() {32768} else {8<<20});
             assert_eq!(s.snapshot()["board"],chip.name());
-            s.configure("adc","raw",json!(1234)).unwrap();
-            assert_eq!(s.snapshot()["peripherals"]["adc"]["raw"],1234);
+            let raw=if chip.is_avr(){512}else{1234};
+            s.configure("adc","raw",json!(raw)).unwrap();
+            assert_eq!(s.snapshot()["peripherals"]["adc"]["raw"],raw);
             assert!(s.run(1).is_err());
         }
     }
