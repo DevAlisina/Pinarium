@@ -9,6 +9,7 @@
 #include "avr_spi.h"
 #include "avr_twi.h"
 #include "avr_adc.h"
+#include "avr_timer.h"
 
 enum {
     EVENT_GPIO, EVENT_UART, EVENT_SPI, EVENT_I2C_START,
@@ -25,11 +26,25 @@ typedef struct {
     int adc_pending;
     uint8_t adc_channel;
     avr_irq_t *uart_in, *spi_in, *twi_in;
+    avr_irq_t *compare[6];
 } pav_t;
 
 static const char ports[] = {'D', 'B', 'C'};
 static const unsigned offsets[] = {0, 8, 14};
 static const unsigned masks[] = {255, 63, 63};
+
+static const struct {
+    unsigned pin, control, shift;
+    char timer;
+    unsigned comparator;
+} compare_pins[] = {
+    {6, 0x44, 6, '0', AVR_TIMER_COMPA},
+    {5, 0x44, 4, '0', AVR_TIMER_COMPB},
+    {9, 0x80, 6, '1', AVR_TIMER_COMPA},
+    {10, 0x80, 4, '1', AVR_TIMER_COMPB},
+    {11, 0xb0, 6, '2', AVR_TIMER_COMPA},
+    {3, 0xb0, 4, '2', AVR_TIMER_COMPB},
+};
 
 static avr_irq_t *irq(avr_t *avr, uint32_t primary, uint32_t fallback, int index) {
     avr_irq_t *out = avr_io_getirq(avr, primary, index);
@@ -48,6 +63,13 @@ static void port_state(pav_t *p, uint32_t *enabled, uint32_t *levels) {
             *enabled |= (state.ddr & masks[i]) << offsets[i];
             *levels |= (state.port & masks[i]) << offsets[i];
         }
+    }
+    // Compare outputs override the PORT latch while their pin mux is enabled.
+    for (unsigned i = 0; i < 6; ++i) {
+        uint32_t bit = 1u << compare_pins[i].pin;
+        unsigned mode = (p->avr->data[compare_pins[i].control] >> compare_pins[i].shift) & 3;
+        if (!mode || !(*enabled & bit)) continue;
+        *levels = (*levels & ~bit) | ((p->compare[i]->value & 1) ? bit : 0);
     }
 }
 
@@ -145,6 +167,12 @@ pav_t *pav_create(void *context, event_fn callback) {
     avr_irq_t *adc = avr_io_getirq(p->avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_OUT_TRIGGER);
     if (!p->uart_in || !uart || !xon || !xoff || !p->spi_in || !spi ||
         !p->twi_in || !twi || !adc) { pav_destroy(p); return NULL; }
+    for (unsigned i = 0; i < 6; ++i) {
+        p->compare[i] = avr_io_getirq(p->avr,
+            AVR_IOCTL_TIMER_GETIRQ(compare_pins[i].timer),
+            TIMER_IRQ_OUT_COMP + compare_pins[i].comparator);
+        if (!p->compare[i]) { pav_destroy(p); return NULL; }
+    }
     avr_irq_register_notify(uart, uart_out, p);
     avr_irq_register_notify(xon, uart_xon, p);
     avr_irq_register_notify(xoff, uart_xoff, p);

@@ -19,14 +19,26 @@ fn main() {
         fs::write(out.join(name), format!("#define AVR_CORE 1\n#include \"{source}\"\n")).unwrap();
     }
 
+    // TWINT is sticky when the ISR is dispatched, but writing one must clear it.
+    let mut twi = fs::read(sim.join("avr_twi.c")).unwrap();
+    let original = b"avr_clear_interrupt_if(avr, &p->twi, twint);";
+    let corrected = b"avr_clear_interrupt_if(avr, &p->twi, twint);\n\tif (cleared)\n\t\tavr_regbit_clear(avr, p->twi.raised);";
+    let matches: Vec<_> = twi.windows(original.len()).enumerate()
+        .filter_map(|(offset, bytes)| (bytes == original).then_some(offset)).collect();
+    assert_eq!(matches.len(), 1, "unexpected simavr TWI source");
+    let offset = matches[0];
+    twi.splice(offset..offset + original.len(), corrected.iter().copied());
+    fs::write(out.join("avr_twi.c"), twi).unwrap();
+
     let mut build = cc::Build::new();
     build.include(&sim).include(&simavr).include(&cores).include(&out)
         .flag_if_supported("-std=gnu11")
         .warnings(false)
-        .file("native/avr.c").file(out.join("mega328.c")).file(out.join("megax8.c"));
+        .file("native/avr.c").file(out.join("mega328.c")).file(out.join("megax8.c"))
+        .file(out.join("avr_twi.c"));
     for file in [
         "avr_acomp", "avr_adc", "avr_bitbang", "avr_eeprom", "avr_extint",
-        "avr_flash", "avr_ioport", "avr_spi", "avr_timer", "avr_twi",
+        "avr_flash", "avr_ioport", "avr_spi", "avr_timer",
         "avr_uart", "avr_watchdog", "sim_avr", "sim_cmds", "sim_core",
         "sim_cycle_timers", "sim_gdb", "sim_hex", "sim_interrupts", "sim_io",
         "sim_irq", "sim_utils", "sim_vcd_file",

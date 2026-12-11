@@ -27,4 +27,8 @@ with tempfile.TemporaryDirectory() as directory:
             assert state["peripherals"]["spi"]["transfers"] >= 1, state
             assert 500 <= state["peripherals"]["adc"]["observation"][1] <= 524, state
             assert state["peripherals"]["serial"]["received_from_guest"] >= 16, state
+            pwm = state["peripherals"]["pwm"]
+            assert pwm is not None and 950 <= pwm["frequency_hz"] <= 1000, state
+            assert 31000 <= pwm["duty"] <= 34500, state
+            assert state["components"]["status"]["on"], state
             print(board, suffix, "passed")

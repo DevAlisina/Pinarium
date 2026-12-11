@@ -24,6 +24,16 @@ static uint8_t register_write(void) {
     if (twi(0) != TW_MT_DATA_ACK) return 0;
     TWDR = 42;
     if (twi(0) != TW_MT_DATA_ACK) return 0;
+
+    if (twi(_BV(TWSTA)) != TW_REP_START) return 0;
+    TWDR = 0xa0;
+    if (twi(0) != TW_MT_SLA_ACK) return 0;
+    TWDR = 16;
+    if (twi(0) != TW_MT_DATA_ACK) return 0;
+    if (twi(_BV(TWSTA)) != TW_REP_START) return 0;
+    TWDR = 0xa1;
+    if (twi(0) != TW_MR_SLA_ACK) return 0;
+    if (twi(0) != TW_MR_DATA_NACK || TWDR != 42) return 0;
     TWCR = _BV(TWINT) | _BV(TWEN) | _BV(TWSTO);
     while (TWCR & _BV(TWSTO)) {}
     return 1;
