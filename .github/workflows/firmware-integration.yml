@@ -1,0 +1,65 @@
+name: Firmware integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'validation/firmware-integration/**'
+      - '.github/workflows/firmware-integration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ESP_IDF_VERSION: v5.4.2
+  ESP32SIM_ROM_REV: dbd421aef19322325c9a2def1774826ffce27e1b
+
+jobs:
+  esp32s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: firmware-integration-linux
+      - name: Build native SDK
+        run: cargo build --release --lib
+      - name: Build integration firmware
+        run: |
+          docker run --rm -v "$PWD:/project" \
+            -w /project/validation/firmware-integration/firmware \
+            "espressif/idf:$ESP_IDF_VERSION" idf.py set-target esp32s3 build
+      - name: Restore mask ROMs
+        id: rom-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            roms/esp32_rev300_rom.elf
+            roms/esp32s3_rev0_rom.elf
+            roms/esp32c3_rev3_rom.elf
+            roms/esp32c6_rev0_rom.elf
+          key: esp32-family-mask-rom-v1-${{ env.ESP32SIM_ROM_REV }}
+      - name: Obtain mask ROMs
+        if: steps.rom-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/mikroverk/esp32sim/$ESP32SIM_ROM_REV/tools/fetch-rom-elfs.sh" -o /tmp/fetch-roms.sh
+          sh /tmp/fetch-roms.sh "$PWD/roms"
+      - name: Run firmware integration suite
+        run: |
+          timeout 900 python3 validation/firmware-integration/run.py \
+            --library target/release/libpinarium.so \
+            --rom roms/esp32s3_rev0_rom.elf \
+            --firmware validation/firmware-integration/firmware/build \
+            --output integration-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-integration-results
+          path: integration-results/
+          if-no-files-found: ignore

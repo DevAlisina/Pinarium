@@ -1,0 +1,201 @@
+{
+  "board": "esp32-s3",
+  "components": [
+    {
+      "id": "range",
+      "model": {
+        "type": "hc-sr04",
+        "distance_cm": 50
+      }
+    },
+    {
+      "id": "status",
+      "model": {
+        "type": "led"
+      }
+    },
+    {
+      "id": "servo",
+      "model": {
+        "type": "sg90"
+      }
+    },
+    {
+      "id": "button",
+      "model": {
+        "type": "button",
+        "pressed": false
+      }
+    },
+    {
+      "id": "motor_left",
+      "model": {
+        "type": "tb6612fng"
+      }
+    },
+    {
+      "id": "motor_right",
+      "model": {
+        "type": "tb6612fng"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp32.GPIO4",
+      "range.TRIG"
+    ],
+    [
+      "esp32.GPIO5",
+      "range.ECHO"
+    ],
+    [
+      "esp32.GPIO6",
+      "status.IN"
+    ],
+    [
+      "esp32.GPIO7",
+      "servo.PWM"
+    ],
+    [
+      "esp32.GPIO3",
+      "button.OUT"
+    ],
+    [
+      "esp32.GPIO15",
+      "motor_left.STBY"
+    ],
+    [
+      "esp32.GPIO16",
+      "motor_left.AIN1"
+    ],
+    [
+      "esp32.GPIO17",
+      "motor_left.AIN2"
+    ],
+    [
+      "esp32.GPIO18",
+      "motor_left.BIN1"
+    ],
+    [
+      "esp32.GPIO21",
+      "motor_left.BIN2"
+    ],
+    [
+      "esp32.GPIO19",
+      "motor_left.PWMA"
+    ],
+    [
+      "esp32.GPIO20",
+      "motor_left.PWMB"
+    ],
+    [
+      "esp32.GPIO15",
+      "motor_right.STBY"
+    ],
+    [
+      "esp32.GPIO16",
+      "motor_right.AIN1"
+    ],
+    [
+      "esp32.GPIO17",
+      "motor_right.AIN2"
+    ],
+    [
+      "esp32.GPIO18",
+      "motor_right.BIN1"
+    ],
+    [
+      "esp32.GPIO21",
+      "motor_right.BIN2"
+    ],
+    [
+      "esp32.GPIO38",
+      "motor_right.PWMA"
+    ],
+    [
+      "esp32.GPIO39",
+      "motor_right.PWMB"
+    ]
+  ],
+  "peripherals": [
+    {
+      "id": "oled",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 60,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "ssd1306"
+      }
+    },
+    {
+      "id": "temperature",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 72,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "tmp102",
+        "temperature_c": 25
+      }
+    },
+    {
+      "id": "imu",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 104,
+        "sda": 8,
+        "scl": 9
+      },
+      "model": {
+        "type": "mpu6050"
+      }
+    },
+    {
+      "id": "tft",
+      "connection": {
+        "type": "spi",
+        "host": 2,
+        "sclk": 10,
+        "mosi": 11,
+        "miso": null,
+        "cs": 13
+      },
+      "model": {
+        "type": "st7789",
+        "dc_pin": 14
+      }
+    },
+    {
+      "id": "analog",
+      "connection": {
+        "type": "adc",
+        "pin": 1
+      },
+      "model": {
+        "type": "adc-source",
+        "raw": 2048
+      }
+    },
+    {
+      "id": "serial",
+      "connection": {
+        "type": "uart",
+        "tx": 40,
+        "rx": 41,
+        "baud": 115200
+      },
+      "model": {
+        "type": "uart-loopback"
+      }
+    }
+  ]
+}
