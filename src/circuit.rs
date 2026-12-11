@@ -8,6 +8,7 @@ use crate::backend::Chip;
 use crate::events::{EventQueue,SharedEvents,EventBatch};
 use crate::signal::{Drive,Level,Pull,NetConfig,resolve};
 use crate::debug::Trace;
+use crate::physics::{PhysicalConfig,Physics,Action};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +19,7 @@ pub struct Circuit {
     #[serde(default)] pub peripherals:Vec<PeripheralConfig>,
     #[serde(default)] pub nets:Vec<NetConfig>,
     #[serde(default)] pub models:Vec<crate::extension::Definition>,
+    #[serde(default)] pub physical:Option<PhysicalConfig>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +48,9 @@ pub(crate) struct VirtualBoard {
     events:SharedEvents,transport:Transport,pwm:BTreeMap<u8,Option<(f64,u32)>>,
     trace:Trace,uart_capture:bool,uart:[VecDeque<u8>;4],uart_dropped:[u64;4],
     unstable:bool,
+    physics:Option<Physics>,
+    feedback:BTreeMap<u64,Vec<Action>>,
+    physical_error:Option<String>,
 }
 fn gpio(endpoint:&str,chip:Chip)->Option<u8>{
     let pin=endpoint.strip_prefix(chip.gpio_prefix())?.parse::<u8>().ok()?;
@@ -58,9 +63,12 @@ impl Circuit {
     pub(crate) fn instantiate_with(self,hz:u64,registry:&ComponentRegistry,peripheral_registry:&DeviceRegistry)->Result<SharedBoard,String>{
         let chip=Chip::parse(&self.board)?;
         let mut devices=BTreeMap::new();
+        let mut component_kinds=BTreeMap::new();
+        let peripheral_kinds:BTreeMap<String,String>=self.peripherals.iter().map(|p|(p.id.clone(),p.model.get("type").and_then(Value::as_str).unwrap_or("").to_owned())).collect();
         let mut terminals=BTreeMap::new();
         for spec in self.components{
             if spec.id.is_empty()||spec.id.contains('.')||(spec.id=="esp32"||spec.id=="avr"){return Err("invalid component id".into())}
+            component_kinds.insert(spec.id.clone(),spec.model.get("type").and_then(Value::as_str).unwrap_or("").to_owned());
             let model=registry.create(spec.model)?;
             for &(name,direction) in model.terminals(){
                 terminals.insert(format!("{}.{name}",spec.id),Terminal{id:spec.id.clone(),name:name.into(),direction});
@@ -114,8 +122,12 @@ impl Circuit {
             nets.push(Net{id,endpoints:ends.into_iter().collect(),gpio:pins,listeners,drives,open_drain,pull,level:Level::HighZ});
         }
         let events=Rc::new(RefCell::new(EventQueue::default()));
-        let transport=Transport::new(self.peripherals,peripheral_registry,devices.keys().cloned().collect(),pin_map.keys().copied().collect(),events.clone(),hz,chip)?;
-        let mut b=VirtualBoard{hz,now:0,devices,nets,gpio:pin_map,driven:BTreeMap::new(),pending:BTreeMap::new(),ready:Vec::new(),released:BTreeSet::new(),events,transport,pwm:BTreeMap::new(),trace:Trace::default(),uart_capture:false,uart:std::array::from_fn(|_|VecDeque::new()),uart_dropped:[0;4],unstable:false};
+        let reserved:BTreeSet<u8>=pin_map.keys().copied().chain(self.peripherals.iter().flat_map(|p|p.connection.pins())).collect();
+        let physics=self.physical.map(|p|Physics::new(p,hz,chip,&component_kinds,&peripheral_kinds,&actual_names,&reserved)).transpose()?;
+        let mut transport_pins:BTreeSet<u8>=pin_map.keys().copied().collect();
+        if let Some(p)=&physics{transport_pins.extend(p.adc().keys().copied());}
+        let transport=Transport::new(self.peripherals,peripheral_registry,devices.keys().cloned().collect(),transport_pins,events.clone(),hz,chip)?;
+        let mut b=VirtualBoard{hz,now:0,devices,nets,gpio:pin_map,driven:BTreeMap::new(),pending:BTreeMap::new(),ready:Vec::new(),released:BTreeSet::new(),events,transport,pwm:BTreeMap::new(),trace:Trace::default(),uart_capture:false,uart:std::array::from_fn(|_|VecDeque::new()),uart_dropped:[0;4],unstable:false,physics,feedback:BTreeMap::new(),physical_error:None};
         let mut initial=Vec::new();
         for (id,d) in &b.devices{for (p,drive) in d.model.initial_drives(){
             let Some(&net)=d.pins.get(p)else{return Err("unknown initial drive terminal".into())};
@@ -169,14 +181,42 @@ impl VirtualBoard {
         }
         self.unstable=true;self.events.borrow_mut().push(cycle,"net-oscillation","circuit",json!({"limit":256}));
     }
+    fn next_deadline(&self)->Option<u64>{
+        self.pending.first_key_value().map(|(&t,_)|t).into_iter()
+            .chain(self.feedback.first_key_value().map(|(&t,_)|t))
+            .chain(self.physics.as_ref().filter(|_|self.physical_error.is_none()).map(Physics::deadline)).min()
+    }
+    fn physical_fault(&mut self,error:String){
+        self.physical_error=Some(error.clone());self.feedback.clear();
+        self.event(self.now,"physical-fault",json!({"reason":error}));
+    }
+    fn apply_feedback(&mut self,a:Action){
+        if let Err(e)=self.configure_device(&a.target,a.key,a.value){self.physical_fault(e);}
+    }
     fn advance(&mut self,cycle:u64){
         if cycle<self.now{return}
-        while let Some((&at,_))=self.pending.first_key_value(){
+        while let Some(at)=self.next_deadline(){
             if at>cycle{break}
             self.now=at;self.transport.set_clock(at);
-            let changes=self.pending.remove(&at).unwrap();self.settle(at,changes,BTreeSet::new());
+            if let Some(changes)=self.pending.remove(&at){self.settle(at,changes,BTreeSet::new());}
+            if let Some(actions)=self.feedback.remove(&at){for a in actions{self.apply_feedback(a);}}
+            if self.physical_error.is_none()&&self.physics.as_ref().is_some_and(|p|p.deadline()==at){
+                let mut p=self.physics.take().unwrap();
+                let result=p.tick(at,|id|self.devices.get(id).map(|d|d.model.state()).or_else(||self.transport.model_state(id)).unwrap_or(Value::Null),
+                    |name|self.nets.iter().find(|n|n.id==name).and_then(|n|n.level.boolean()));
+                self.physics=Some(p);
+                match result{
+                    Ok(actions)=>for a in actions{if self.physical_error.is_some(){break}if a.at<=at{self.apply_feedback(a);}else{self.feedback.entry(a.at).or_default().push(a);}},
+                    Err(e)=>self.physical_fault(e),
+                }
+            }
         }
         self.now=cycle;self.transport.set_clock(cycle);
+    }
+    pub(crate) fn physical_error(&self)->Option<String>{self.physical_error.clone()}
+    pub(crate) fn physical_revision(&self)->Option<u64>{self.physics.as_ref().filter(|p|p.has_adc()).map(Physics::revision)}
+    pub(crate) fn physical_avr_adc(&self,chip:Chip)->Vec<(u8,u32)>{
+        self.physics.as_ref().map(|p|p.adc().iter().filter_map(|(&pin,&v)|chip.avr_adc_channel(pin).map(|channel|(channel,(v*1000.).round().clamp(0.,f64::from(chip.avr_mv())) as u32))).collect()).unwrap_or_default()
     }
     fn observe_many(&mut self,cycle:u64,levels:Vec<(u8,Option<bool>)>){
         self.advance(cycle);let mut changes=Vec::new();
@@ -191,6 +231,13 @@ impl VirtualBoard {
         self.settle(cycle,changes,BTreeSet::new());
     }
     pub(crate) fn configure(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
+        if let Some(p)=&mut self.physics{
+            if let Some(result)=p.configure(id,key,&value){return result}
+            if p.owns_target(id){return Err("parameter is controlled by physical feedback".into())}
+        }
+        self.configure_device(id,key,value)
+    }
+    fn configure_device(&mut self,id:&str,key:&str,value:Value)->Result<(),String>{
         if self.transport.has(id){return self.transport.configure(id,key,value)}
         let d=self.devices.get_mut(id).ok_or("unknown component")?;
         let mut changes=Vec::new();
@@ -206,7 +253,11 @@ impl VirtualBoard {
     pub(crate) fn unstable(&self)->bool{self.unstable}
     pub(crate) fn take_events(&mut self)->EventBatch{self.events.borrow_mut().take()}
     pub(crate) fn event(&mut self,cycle:u64,kind:&'static str,data:Value){self.events.borrow_mut().push(cycle,kind,"session",data);}
-    pub(crate) fn apply_adc<B:SocBus>(&self,bus:&mut B)->Result<(),String>{self.transport.apply_adc(bus)}
+    pub(crate) fn apply_adc<B:SocBus>(&self,bus:&mut B)->Result<(),String>{
+        self.transport.apply_adc(bus)?;
+        if let Some(p)=&self.physics{for (&pin,stream) in p.streams(){bus.analog_set(pin,esp_periph::AnalogSource::Stream(stream.clone()));}}
+        Ok(())
+    }
     pub(crate) fn synchronize<B:SocBus>(&mut self,bus:&B,cycle:u64){
         self.advance(cycle);self.transport.sample(bus,cycle);
         for (&pin,&n) in &self.gpio{
@@ -240,13 +291,15 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-    pub(crate) fn avr_adc_inputs(&self,chip:Chip)->Result<Vec<(u8,u32)>,String>{self.transport.avr_adc_inputs(chip)}
+    pub(crate) fn avr_adc_inputs(&self,chip:Chip)->Result<Vec<(u8,u32)>,String>{let mut values=self.transport.avr_adc_inputs(chip)?;values.extend(self.physical_avr_adc(chip));Ok(values)}
     pub(crate) fn avr_spi(&mut self,chip:Chip,cs:u128,byte:u8)->u8{let(sclk,mosi,miso,_)=chip.avr_spi_pins();self.transport.spi_transfer_mask(0,1u128<<sclk,1u128<<mosi,Some(miso),cs,&[byte],1)[0]}
     pub(crate) fn avr_adc_sample(&mut self,cycle:u64,pin:u8,raw:u16){self.transport.avr_adc_sample(cycle,pin,raw);}
     pub(crate) fn snapshot(&self)->Value{
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();
         let nets:BTreeMap<_,_>=self.nets.iter().map(|n|(&n.id,json!({"level":n.level,"endpoints":n.endpoints,"drivers":n.drives}))).collect();
-        json!({"cycle":self.now,"components":states,"peripherals":self.transport.snapshot(),"nets":nets,"unstable":self.unstable})
+        let mut state=json!({"cycle":self.now,"components":states,"peripherals":self.transport.snapshot(),"nets":nets,"unstable":self.unstable});
+        if let Some(p)=&self.physics{state["physical"]=p.snapshot();state["physical"]["error"]=json!(self.physical_error);}
+        state
     }
     pub(crate) fn trace_start(&mut self,names:Vec<String>,capacity:usize)->Result<(),String>{
         self.trace.start(self.now,self.nets.iter().map(|n|(n.id.clone(),n.level)).collect(),names,capacity)
@@ -290,7 +343,15 @@ impl BoardModel for Adapter{
         for(pin,level)in controls{b.transport.gpio_control(pin,level);}
     }
     fn input_levels(&self)->Vec<(u8,bool)>{self.0.borrow().driven.iter().map(|(&p,&v)|(p,v)).collect()}
-    fn next_deadline(&self)->Option<u64>{self.0.borrow().pending.first_key_value().map(|(&t,_)|t)}
+    fn next_deadline(&self)->Option<u64>{self.0.borrow().next_deadline()}
+    fn advance_inputs_with_clock(&mut self,cycle:u64,clock:&dyn Fn(u8)->Option<(f64,u32)>){
+        let mut b=self.0.borrow_mut();
+        if b.physics.as_ref().is_some_and(|p|p.deadline()<=cycle){
+            let pins:Vec<_>=b.gpio.keys().copied().collect();
+            for pin in pins{let signal=clock(pin);if b.pwm.get(&pin).copied().flatten()!=signal{let now=b.now;b.avr_pwm(now,pin,signal);}}
+        }
+        b.advance(cycle);
+    }
     fn advance_to(&mut self,cycle:u64){self.0.borrow_mut().advance(cycle);}
     fn take_edges(&mut self)->Vec<BoardEdge>{std::mem::take(&mut self.0.borrow_mut().ready)}
     fn released_inputs(&mut self)->Vec<u8>{std::mem::take(&mut self.0.borrow_mut().released).into_iter().collect()}

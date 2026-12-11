@@ -8,6 +8,7 @@ Pinarium runs ESP32-family and AVR firmware against virtual circuits. It provide
 
 - ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 targets, Arduino UNO R3, Nano, Mega 2560, Mega 1280, Pro Mini, Duemilanove and Digispark targets.
 - Digital signal networks, scheduled transitions and configurable hardware models.
+- Coupled DC motors, servos, steppers, batteries and sensor feedback; transient analog networks with digital/ADC bridges.
 - Routed I²C, SPI, UART, RMT, ADC and PWM; I²S PCM input and supported audio capture.
 - Logic capture, VCD export, processor breakpoints, word watchpoints and memory inspection.
 - Portable model definitions, native extensions and host callbacks.
@@ -38,6 +39,7 @@ A simulation requires a circuit definition and firmware for the selected target.
 | [Supported targets](docs/targets.md) | Chip profiles, firmware and interfaces |
 | [AVR builds](docs/avr.md) | Arduino targets, native and Android build requirements |
 | [Hardware models](docs/components.md) | Standard model behavior and configuration |
+| [Physical modeling](docs/physical.md) | Electromechanical dynamics, battery loads and mixed-signal networks |
 | [Model SDK](docs/models.md) | Model descriptors, portable definitions and host extensions |
 | [Signals and debugging](docs/debug.md) | Signal resolution, trace capture and debugger requests |
 | [Virtual radio](docs/network.md) | Wi-Fi and BLE configuration |

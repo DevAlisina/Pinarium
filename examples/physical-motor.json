@@ -1,0 +1,192 @@
+{
+  "board": "arduino-uno-r3",
+  "components": [
+    {
+      "id": "driver",
+      "model": {
+        "type": "l298n"
+      }
+    },
+    {
+      "id": "encoder",
+      "model": {
+        "type": "wheel-encoder"
+      }
+    },
+    {
+      "id": "threshold",
+      "model": {
+        "type": "digital-io",
+        "drive": "high-z"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "avr.GPIO3",
+      "driver.ENA"
+    ],
+    [
+      "avr.GPIO4",
+      "driver.IN1"
+    ],
+    [
+      "avr.GPIO5",
+      "driver.IN2"
+    ],
+    [
+      "avr.GPIO6",
+      "driver.ENB"
+    ],
+    [
+      "avr.GPIO7",
+      "driver.IN3"
+    ],
+    [
+      "avr.GPIO8",
+      "driver.IN4"
+    ],
+    [
+      "encoder.A",
+      "avr.GPIO2"
+    ],
+    [
+      "encoder.B",
+      "avr.GPIO9"
+    ],
+    [
+      "threshold.IO",
+      "avr.GPIO12"
+    ]
+  ],
+  "nets": [
+    {
+      "id": "filter-input",
+      "endpoints": [
+        "avr.GPIO10"
+      ]
+    }
+  ],
+  "peripherals": [
+    {
+      "id": "angle",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 54,
+        "sda": 18,
+        "scl": 19
+      },
+      "model": {
+        "type": "as5600"
+      }
+    },
+    {
+      "id": "power",
+      "connection": {
+        "type": "i2c",
+        "bus": 0,
+        "address": 64,
+        "sda": 18,
+        "scl": 19
+      },
+      "model": {
+        "type": "ina219"
+      }
+    }
+  ],
+  "physical": {
+    "rate_hz": 1000,
+    "batteries": [
+      {
+        "id": "supply",
+        "voltage_v": 6,
+        "empty_voltage_v": 4,
+        "capacity_ah": 2,
+        "internal_ohms": 0.2
+      }
+    ],
+    "actuators": [
+      {
+        "id": "motor",
+        "type": "dc-motor",
+        "driver": "driver",
+        "channel": 0,
+        "battery": "supply",
+        "resistance_ohms": 3,
+        "inductance_h": 0.002,
+        "torque_constant": 0.02,
+        "back_emf_constant": 0.02,
+        "inertia_kg_m2": 0.0001,
+        "viscous_friction": 0.0001,
+        "load_nm": 0.005
+      }
+    ],
+    "feedback": [
+      {
+        "type": "encoder",
+        "source": "motor",
+        "target": "encoder",
+        "edges_per_revolution": 48
+      },
+      {
+        "type": "angle",
+        "source": "motor",
+        "target": "angle"
+      },
+      {
+        "type": "current",
+        "source": "supply",
+        "target": "power"
+      }
+    ],
+    "analog": {
+      "nodes": [
+        "source",
+        "filtered"
+      ],
+      "elements": [
+        {
+          "type": "resistor",
+          "a": "source",
+          "b": "filtered",
+          "ohms": 1000
+        },
+        {
+          "type": "capacitor",
+          "a": "filtered",
+          "b": "0",
+          "farads": 0.00001
+        },
+        {
+          "type": "resistor",
+          "a": "filtered",
+          "b": "0",
+          "ohms": 10000
+        }
+      ],
+      "gpio_drivers": [
+        {
+          "net": "filter-input",
+          "node": "source",
+          "high_v": 5,
+          "ohms": 40
+        }
+      ],
+      "digital_inputs": [
+        {
+          "node": "filtered",
+          "component": "threshold",
+          "low_v": 1.5,
+          "high_v": 3
+        }
+      ],
+      "adc_inputs": [
+        {
+          "node": "filtered",
+          "pin": 14
+        }
+      ]
+    }
+  }
+}

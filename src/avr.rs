@@ -125,6 +125,7 @@ pub(crate) struct AvrBackend{
     watchpoints:BTreeMap<u32,u32>,
     last_breakpoint:Option<u32>,
     pending_uart:[VecDeque<u8>;4],
+    physical_revision:Option<u64>,
 }
 impl AvrBackend{
     pub(crate) fn new(chip:Chip,board:SharedBoard)->Result<Self,String>{
@@ -137,7 +138,7 @@ impl AvrBackend{
         let core=NonNull::new(unsafe{pav_create((&mut *context as *mut Context).cast(),callback,mcu.as_ptr(),chip.avr_layout(),chip.clock_hz() as u32,chip.avr_mv(),adc_count)})
             .ok_or_else(||format!("simavr could not initialize {}",chip.avr_mcu()))?;
         let mut result=Self{core,context,breakpoints:BTreeSet::new(),watchpoints:BTreeMap::new(),last_breakpoint:None,
-            pending_uart:std::array::from_fn(|_|VecDeque::new())};
+            pending_uart:std::array::from_fn(|_|VecDeque::new()),physical_revision:None};
         let board=result.context.board.clone();
         result.apply_adc(&board.borrow())?;
         Ok(result)
@@ -218,6 +219,11 @@ impl Backend for AvrBackend{
             self.drive_inputs();self.receive_uart(self.cycle());
             let status=unsafe{pav_step(self.ptr())};
             if self.context.failed{return Err("AVR hardware model callback failed".into())}
+            let revision=self.context.board.borrow().physical_revision();
+            if revision!=self.physical_revision{
+                self.physical_revision=revision;
+                for(channel,mv) in self.context.board.borrow().physical_avr_adc(self.context.chip){unsafe{pav_adc(self.ptr(),u32::from(channel),mv);}}
+            }
             let change=self.watchpoints.iter().find_map(|(&address,&old)|{
                 let new=self.word(address).unwrap_or(old);
                 (new!=old).then_some((address,old,new))

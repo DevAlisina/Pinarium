@@ -111,6 +111,7 @@ impl Session {
         };
         self.machine.synchronize(&mut self.board.borrow_mut());
         if self.board.borrow().unstable(){result=RunState::Stopped("digital net failed to settle".into());}
+        if let Some(error)=self.board.borrow().physical_error(){result=RunState::Stopped(error);}
         if let Some(error)=self.host_error(){result=RunState::Stopped(error);}
         match &result {
             RunState::BudgetReached=>{},
@@ -147,6 +148,7 @@ impl Session {
         caps["abi"]=json!(1);
         caps["debug"]=json!({"logic_trace":true,"breakpoints":true,"word_watchpoints":true,"registers":true,"memory_words":true,"uart_tx_capture":true,"trace_max_samples":65536});
         caps["signal_nets"]=json!(true);
+        caps["physical_simulation"]=json!({"rate_hz":[100,10000],"actuators":["dc-motor","servo","stepper"],"feedback":["encoder","angle","current"],"analog":["resistor","capacitor","inductor","current-source","voltage-source","battery-source","diode"],"mixed_signal":true});
         caps["virtual_radio"]=json!({"wifi_ap":!self.chip.is_avr(),"ble_elf_hooks":!self.chip.is_avr(),"ble_full_controller":self.chip==Chip::Esp32C3});
         caps["supported_boards"]=json!(Chip::ALL.map(Chip::name));
         caps["model_catalog"]=self.model_catalog.clone();

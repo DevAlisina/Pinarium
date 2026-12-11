@@ -228,7 +228,7 @@ public final class MainActivity extends Activity {
         setup.addView(scroll(content), new LinearLayout.LayoutParams(-1,-1));
     }
     private void buildMonitor() {
-        monitorType = spinner(new String[]{"Devices", "UART0", "Events", "Raw state", "Capabilities"});
+        monitorType = spinner(new String[]{"Devices", "UART0", "Events", "Raw state", "Capabilities", "Physical"});
         monitor.addView(monitorType);
         monitorType.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
@@ -367,15 +367,36 @@ public final class MainActivity extends Activity {
         ((View)output.getParent()).setVisibility(selected==0?View.GONE:View.VISIBLE);
         if(selected==0){renderDeviceList();renderDevice();return;}
         String text=selected==1?serial:selected==2?events:selected==4?(activeCaps==null?"No capabilities loaded":pretty(activeCaps)):snapshot;
+        if(selected==5){try{JSONObject physical=new JSONObject(snapshot).optJSONObject("physical");text=physical==null?"No physical subsystem in this session":pretty(physical);}catch(Exception e){text="No physical state";}}
         if(!text.contentEquals(output.getText()))output.setText(text);
     }
     private void parameterDialog() {
         if(activeCircuit==null)return;
         List<JSONObject> list=Catalog.devices(activeCircuit);
-        String[] ids=new String[list.size()];
-        for(int i=0;i<ids.length;i++)ids[i]=list.get(i).optString("id");
-        if(ids.length==0){notice("No components in this session");return;}
-        new AlertDialog.Builder(this).setTitle("Select component").setItems(ids,(d,index)->runtimeParameter(list.get(index))).show();
+        ArrayList<String> ids=new ArrayList<>();
+        for(JSONObject item:list)ids.add(item.optString("id"));
+        JSONObject physical=activeCircuit.optJSONObject("physical");
+        ArrayList<JSONObject> physicalItems=new ArrayList<>();
+        ArrayList<String> physicalKeys=new ArrayList<>();
+        if(physical!=null){
+            for(String group:new String[]{"actuators","batteries"}){
+                JSONArray array=physical.optJSONArray(group);if(array==null)continue;
+                for(int i=0;i<array.length();i++){
+                    JSONObject item=array.optJSONObject(i);if(item==null)continue;
+                    physicalItems.add(item);physicalKeys.add(group.equals("actuators")?"load_nm":"base_load_a");
+                    ids.add(item.optString("id")+" · "+(group.equals("actuators")?"Mechanical load":"Battery load"));
+                }
+            }
+        }
+        if(ids.isEmpty()){notice("No components in this session");return;}
+        new AlertDialog.Builder(this).setTitle("Select component").setItems(ids.toArray(new String[0]),(d,index)->{
+            if(index<list.size()){runtimeParameter(list.get(index));return;}
+            int i=index-list.size();String id=physicalItems.get(i).optString("id"),key=physicalKeys.get(i);
+            Object initial=physicalItems.get(i).opt(key);
+            try{JSONObject state=new JSONObject(snapshot).optJSONObject("physical");JSONObject group=state==null?null:state.optJSONObject(key.equals("load_nm")?"actuators":"batteries");JSONObject item=group==null?null:group.optJSONObject(id);if(item!=null)initial=item.opt(key);}catch(Exception ignored){}
+            EditText value=field("JSON number",initial==null?"0":initial.toString(),true);
+            new AlertDialog.Builder(this).setTitle(id+" · "+key).setView(value).setPositiveButton("Apply",(dlg,pos)->worker.setParameter(id,key,value.getText().toString())).setNegativeButton("Cancel",null).show();
+        }).show();
     }
     private void notice(String message) { status.setText(message == null ? "Operation failed" : message); }
     private void pick(int code,String type) {

@@ -63,6 +63,10 @@ The public interfaces expose session operations, snapshots, capabilities and bou
 
 Workbench is a client of the published AAR. It owns document selection, circuit editing, execution scheduling and presentation. Device forms are driven by model descriptors; graphical previews interpret model state. Native simulation behavior belongs in the library so other hosts receive the same functionality.
 
+## Physical simulation
+
+A circuit may define a physical subsystem with a fixed virtual-clock rate. The scheduler merges its deadlines with digital events and delayed sensor feedback. The subsystem owns battery state, motor and actuator dynamics, and a grounded lumped analog network. Digital and routed devices provide actuator commands and consume sensor feedback. The analog subsystem bridges digital nets and ADC pins using bounded source impedances and threshold receivers. See [Physical modeling](physical.md).
+
 ## Scope
 
-The engine models embedded firmware and virtual peripheral behavior at the fidelity documented for each interface. Digital nets are ideal logic networks; analog voltage sources feed ADC inputs. The engine is not a general electrical circuit solver. Host application timing, real radio hardware and mechanical actuator dynamics are outside this model. Supported targets and interface differences are documented in [targets.md](targets.md).
+The engine models embedded firmware and virtual peripheral behavior at the fidelity documented for each interface. Digital nets are ideal logic networks. Physical models describe lumped electrical and electromechanical dynamics, not a general-purpose SPICE solver or a spatial robotics environment. Host application timing and real radio hardware are outside this model. Supported targets and interface differences are documented in [targets.md](targets.md).

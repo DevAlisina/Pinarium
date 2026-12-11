@@ -21,6 +21,14 @@ pub enum Connection {
     Pwm { pin: u8 },
 }
 
+impl Connection{
+    pub(crate) fn pins(&self)->Vec<u8>{match *self{
+        Self::I2c{sda,scl,..}=>vec![sda,scl],
+        Self::Spi{sclk,mosi,miso,cs,..}=>[Some(sclk),Some(mosi),miso,Some(cs)].into_iter().flatten().collect(),
+        Self::Uart{tx,rx,..}=>vec![tx,rx],
+        Self::Rmt{pin}|Self::Adc{pin}|Self::Pwm{pin}=>vec![pin],
+    }}
+}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeripheralConfig {
@@ -313,6 +321,7 @@ impl Transport {
         for e in &self.clocked {e.borrow_mut().model.advance_to(cycle);}
     }
     pub fn has(&self,id:&str)->bool { self.endpoints.contains_key(id) }
+    pub(crate) fn model_state(&self,id:&str)->Option<Value>{self.endpoints.get(id).map(|e|e.borrow().model.state())}
     pub fn snapshot(&self)->BTreeMap<String,Value> {
         self.endpoints.iter().map(|(id,e)|(id.clone(),e.borrow().model.state())).collect()
     }

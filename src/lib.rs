@@ -1,5 +1,7 @@
 pub mod backend;
 pub mod circuit;
+pub mod analog;
+pub mod physics;
 pub mod signal;
 pub mod debug;
 pub mod components;
