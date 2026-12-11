@@ -13,6 +13,9 @@ final class JsonFields {
     private final JSONObject base;
     private final Map<String,Reader> readers=new LinkedHashMap<>();
     JsonFields(Context context,LinearLayout form,JSONObject object,JSONObject caps,boolean routing)throws JSONException{
+        this(context,form,object,caps,routing,Collections.emptyMap());
+    }
+    JsonFields(Context context,LinearLayout form,JSONObject object,JSONObject caps,boolean routing,Map<String,List<String>> choices)throws JSONException{
         base=new JSONObject(object.toString());
         if(routing && "spi".equals(object.optString("type"))&&!base.has("miso"))base.put("miso",JSONObject.NULL);
         Iterator<String> keys=base.keys();
@@ -23,6 +26,14 @@ final class JsonFields {
             Object current=base.get(key);
             TextView title=new TextView(context);title.setText(key);
             form.addView(title);
+            List<String> optionsForField=choices.get(key);
+            if(current instanceof String&&optionsForField!=null&&!optionsForField.isEmpty()){
+                ArrayList<String> options=new ArrayList<>(optionsForField);String selected=current.toString();
+                if(!options.contains(selected))options.add(selected);
+                Spinner spinner=new Spinner(context);ArrayAdapter<String> adapter=new ArrayAdapter<>(context,android.R.layout.simple_spinner_item,options);
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);spinner.setSelection(options.indexOf(selected));form.addView(spinner);
+                readers.put(key,()->spinner.getSelectedItem().toString());continue;
+            }
             String choicesKey=routing?choicesKey(base.optString("type"),key):null;
             if(choicesKey!=null){
                 JSONArray values=caps.optJSONArray(choicesKey);

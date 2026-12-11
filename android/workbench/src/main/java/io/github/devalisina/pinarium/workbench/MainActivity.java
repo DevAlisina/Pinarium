@@ -32,6 +32,13 @@ public final class MainActivity extends Activity {
     private final List<FlashRow> images = new ArrayList<>();
     private SimulationWorker worker;
     private EditText editor;
+    private SchematicEditor schematic;
+    private SignalPlot plot;
+    private LinearLayout plotPane;
+    private Button rawToggle;
+    private boolean rawCircuit,schematicPending;
+    private JSONObject draftCaps;
+    private String draftCapsKey="";
     private LinearLayout setup, circuit, monitor, imageList;
     private TextView status, clock, romLabel, output;
     private Button run, pause, reset, stop, demo, parameter, send, addImage, romButton;
@@ -170,7 +177,7 @@ public final class MainActivity extends Activity {
         equal(bar, button("Save JSON", v -> saveDocument()));
         equal(bar, button("Format", v -> {
             if (busy || !"idle".equals(mode)) return;
-            try { editor.setText(new JSONObject(editor.getText().toString()).toString(2)); }
+            try { editor.setText(new JSONObject(editor.getText().toString()).toString(2)); refreshSchematic(); }
             catch (Exception e) { notice(e.getMessage()); }
         }));
         circuit.addView(bar);
@@ -183,7 +190,50 @@ public final class MainActivity extends Activity {
         editor.setTypeface(Typeface.MONOSPACE); editor.setTextSize(14);
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setHorizontallyScrolling(false);
+        rawToggle=button("JSON",v->{rawCircuit=!rawCircuit;updateCircuitView();});
+        equal(tools,rawToggle);
         circuit.addView(editor, new LinearLayout.LayoutParams(-1,0,1));
+        schematic=new SchematicEditor(this,new SchematicEditor.Host(){
+            public void changed(JSONObject doc){if(!busy&&"idle".equals(mode)){editor.setText(pretty(doc));notice("Circuit updated");}}
+            public void addDevice(){schematicDevice(null);}
+            public void editDevice(String id){schematicDevice(id);}
+            public void message(String text){notice(text);}
+        });
+        circuit.addView(schematic,new LinearLayout.LayoutParams(-1,0,1));
+        editor.setVisibility(View.GONE);
+    }
+    private void updateCircuitView(){
+        editor.setVisibility(rawCircuit?View.VISIBLE:View.GONE);schematic.setVisibility(rawCircuit?View.GONE:View.VISIBLE);
+        rawToggle.setText(rawCircuit?"Schematic":"JSON");if(!rawCircuit)refreshSchematic();
+    }
+    private JSONObject snapshotObject(){try{return new JSONObject(snapshot);}catch(Exception e){return new JSONObject();}}
+    private void refreshSchematic(){
+        if(rawCircuit||schematic==null||tab!=1)return;
+        try{
+            boolean idle=!busy&&"idle".equals(mode);
+            JSONObject doc=idle?draft():activeCircuit;
+            if(doc==null)return;
+            if(!idle){schematic.document(doc,activeCaps,snapshotObject(),false);return;}
+            String key=doc.optString("board")+"|"+String.valueOf(doc.optJSONArray("models"));
+            if(key.equals(draftCapsKey)&&draftCaps!=null){Catalog.load(draftCaps);schematic.document(doc,draftCaps,new JSONObject(),true);return;}
+            schematic.document(doc,new JSONObject(),new JSONObject(),true);
+            if(schematicPending)return;
+            JSONObject empty=new JSONObject().put("board",doc.getString("board")).put("components",new JSONArray()).put("connections",new JSONArray()).put("models",Schematic.array(doc,"models"));
+            schematicPending=true;
+            worker.inspect(empty.toString(),true,(value,error)->{
+                schematicPending=false;if(error!=null){notice(error);return;}
+                try{draftCaps=new JSONObject(value);draftCapsKey=key;Catalog.load(draftCaps);refreshSchematic();}catch(Exception e){notice(e.getMessage());}
+            });
+        }catch(Exception e){notice(e.getMessage());}
+    }
+    private void schematicDevice(String id){
+        if(busy||!"idle".equals(mode))return;
+        if(draftCaps==null||schematicPending){notice("Select a supported board and open the schematic");return;}
+        try{
+            JSONObject c=draft();Catalog.load(draftCaps);
+            if(id==null){String[] names=Catalog.names(draftCaps);new AlertDialog.Builder(this).setTitle("Choose model").setItems(names,(dlg,i)->deviceForm(c,draftCaps,names[i],null)).show();}
+            else for(JSONObject item:Catalog.devices(c))if(id.equals(item.optString("id"))){deviceForm(c,draftCaps,Catalog.type(item),item);return;}
+        }catch(Exception e){notice(e.getMessage());}
     }
     private void buildSetup() {
         LinearLayout content = vertical();
@@ -228,7 +278,7 @@ public final class MainActivity extends Activity {
         setup.addView(scroll(content), new LinearLayout.LayoutParams(-1,-1));
     }
     private void buildMonitor() {
-        monitorType = spinner(new String[]{"Devices", "UART0", "Events", "Raw state", "Capabilities", "Physical"});
+        monitorType = spinner(new String[]{"Devices", "UART0", "Events", "Raw state", "Capabilities", "Physical", "Plot"});
         monitor.addView(monitorType);
         monitorType.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(android.widget.AdapterView<?> parent) {}
@@ -259,6 +309,10 @@ public final class MainActivity extends Activity {
         output = label(""); output.setTypeface(Typeface.MONOSPACE);
         output.setTextSize(12); output.setTextIsSelectable(true);
         monitor.addView(scroll(output), new LinearLayout.LayoutParams(-1,0,1));
+        plotPane=vertical();LinearLayout plotTools=horizontal();
+        equal(plotTools,button("Signal",v->chooseSignal()));equal(plotTools,button("Clear",v->plot.clear()));plotPane.addView(plotTools);
+        plot=new SignalPlot(this);plotPane.addView(plot,new LinearLayout.LayoutParams(-1,0,1));
+        plotPane.setVisibility(View.GONE);monitor.addView(plotPane,new LinearLayout.LayoutParams(-1,0,1));
     }
     private final class FlashRow {
         LinearLayout view;
@@ -287,6 +341,7 @@ public final class MainActivity extends Activity {
         circuit.setVisibility(selected == 1 ? View.VISIBLE : View.GONE);
         monitor.setVisibility(selected == 2 ? View.VISIBLE : View.GONE);
         if (selected == 0) syncChip();
+        if (selected == 1) updateCircuitView();
         if (selected == 2) renderMonitor();
     }
     private void syncChip() {
@@ -310,7 +365,7 @@ public final class MainActivity extends Activity {
             addRow("0x0",new SimulationWorker.Source(null,"demo/bootloader.bin"),"Bootloader");
             addRow("0x8000",new SimulationWorker.Source(null,"demo/partition-table.bin"),"Partitions");
             addRow("0x10000",new SimulationWorker.Source(null,"demo/app.bin"),"Application");
-            syncChip(); notice("Demo ready — press Run");
+            syncChip(); refreshSchematic(); notice("Demo ready — press Run");
         } catch (IOException e) { notice(e.getMessage()); }
     }
     private static long offset(String value) {
@@ -330,20 +385,23 @@ public final class MainActivity extends Activity {
             for (FlashRow row : images) if (row.source != null)
                 selected.add(new SimulationWorker.Image(offset(row.offset.getText().toString()),row.source));
             if (selected.isEmpty()) throw new IllegalArgumentException("Choose at least one flash image");
-            activeCircuit=c;activeCaps=null;capture=null;deviceIds=new String[0];preview.show("",null);
+            activeCircuit=c;activeCaps=null;capture=null;deviceIds=new String[0];preview.show("",null);plot.clear();
             busy = true; status.setText("Loading firmware…"); refreshControls(); show(2);
             worker.start(c.toString(),avr?null:rom,selected,avr?null:wifiConfig,avr?null:bleElf,!avr&&fullBle);
         } catch (Exception e) { notice(e.getMessage()); }
     }
     private void updated(String mode, String snapshot, String info, String uart, String events, String message) {
+        String previousMode=this.mode;
         this.mode = mode; busy = false;
         this.snapshot = snapshot; this.serial = uart; this.events = events;
         if("idle".equals(mode)){activeCaps=null;activeCircuit=null;}
         if(!message.isEmpty() || !status.getText().toString().startsWith(mode))status.setText(mode + (message.isEmpty() ? "" : " · " + message));
-        if(!"idle".equals(mode)&&activeCaps==null&&!capsPending){capsPending=true;worker.inspect("",false,(value,error)->{capsPending=false;if(value!=null)try{activeCaps=new JSONObject(value);Catalog.load(activeCaps);renderMonitor();}catch(JSONException ignored){}});}
+        if(!"idle".equals(mode)&&activeCaps==null&&!capsPending){capsPending=true;worker.inspect("",false,(value,error)->{capsPending=false;if(value!=null)try{activeCaps=new JSONObject(value);Catalog.load(activeCaps);renderMonitor();refreshSchematic();}catch(JSONException ignored){}});}
         clock.setText(info);
         refreshControls();
+        if (plot!=null&&activeCaps!=null&&!plot.selection().isEmpty())plot.record(snapshotObject(),activeCaps.optDouble("clock_hz",0));
         if (tab == 2) renderMonitor();
+        if(tab==1&&!rawCircuit){if("idle".equals(mode)!= "idle".equals(previousMode))refreshSchematic();else if(!"idle".equals(mode))schematic.live(snapshotObject());}
     }
     private static boolean isAvr(String board){return board.startsWith("arduino-")||board.equals("digispark");}
     private boolean avrBoard(){return chip!=null && chip.getSelectedItem()!=null && isAvr(chip.getSelectedItem().toString());}
@@ -357,6 +415,7 @@ public final class MainActivity extends Activity {
         deviceEdit.setEnabled(idle);validate.setEnabled(idle);audio.setEnabled(!busy&&!idle);debugButton.setEnabled(!busy&&!idle);radioSetup.setEnabled(idle && !avrBoard());radioMonitor.setEnabled(!busy&&!idle && !avrBoard());
         demo.setEnabled(idle); chip.setEnabled(idle); romButton.setEnabled(idle && !avrBoard()); addImage.setEnabled(idle);
         editor.setEnabled(idle);
+
         for (FlashRow row : images) { row.offset.setEnabled(idle); row.choose.setEnabled(idle); row.remove.setEnabled(idle); }
         parameter.setEnabled(!busy && !idle); send.setEnabled(!busy && (running || paused));
     }
@@ -364,11 +423,18 @@ public final class MainActivity extends Activity {
         if (output == null || monitorType == null) return;
         int selected=monitorType.getSelectedItemPosition();
         ((View)devicePane.getParent()).setVisibility(selected==0?View.VISIBLE:View.GONE);
-        ((View)output.getParent()).setVisibility(selected==0?View.GONE:View.VISIBLE);
+        ((View)output.getParent()).setVisibility(selected==0||selected==6?View.GONE:View.VISIBLE);
+        if(plotPane!=null)plotPane.setVisibility(selected==6?View.VISIBLE:View.GONE);
+        if(selected==6)return;
         if(selected==0){renderDeviceList();renderDevice();return;}
         String text=selected==1?serial:selected==2?events:selected==4?(activeCaps==null?"No capabilities loaded":pretty(activeCaps)):snapshot;
         if(selected==5){try{JSONObject physical=new JSONObject(snapshot).optJSONObject("physical");text=physical==null?"No physical subsystem in this session":pretty(physical);}catch(Exception e){text="No physical state";}}
         if(!text.contentEquals(output.getText()))output.setText(text);
+    }
+    private void chooseSignal(){
+        String[] names=SignalPlot.values(snapshotObject()).keySet().toArray(new String[0]);
+        if(names.length==0){notice("Start a simulation to inspect numeric signals");return;}
+        new AlertDialog.Builder(this).setTitle("Plot signal").setItems(names,(d,i)->{plot.select(names[i]);if(activeCaps!=null)plot.record(snapshotObject(),activeCaps.optDouble("clock_hz",0));}).setNegativeButton("Cancel",null).show();
     }
     private void parameterDialog() {
         if(activeCircuit==null)return;
@@ -454,7 +520,7 @@ public final class MainActivity extends Activity {
                     try {
                         String text=readText(getContentResolver().openInputStream(uri));
                         new JSONObject(text);
-                        runOnUiThread(()->{if(!isDestroyed()&&"idle".equals(mode)){editor.setText(text);syncChip();notice("Circuit opened");}});
+                        runOnUiThread(()->{if(!isDestroyed()&&"idle".equals(mode)){editor.setText(text);syncChip();refreshSchematic();notice("Circuit opened");}});
                     } catch(Exception e){runOnUiThread(()->notice(e.getMessage()));}
                 },"pinarium-open").start();
                 return;
@@ -523,7 +589,7 @@ public final class MainActivity extends Activity {
                 JSONObject item=items.get(i-1);
                 new AlertDialog.Builder(this).setTitle(item.optString("id")).setItems(new String[]{"Edit configuration / wiring","Remove"},(dialog,index)->{
                     if(index==0)deviceForm(c,caps,Catalog.type(item),item);
-                    else try{Catalog.remove(c,item.getString("id"));editor.setText(pretty(c));notice("Device removed");}catch(Exception e){notice(e.getMessage());}
+                    else try{Catalog.remove(c,item.getString("id"));editor.setText(pretty(c));refreshSchematic();notice("Device removed");}catch(Exception e){notice(e.getMessage());}
                 }).show();
             }
         }).setNegativeButton("Close",null).show();
@@ -540,17 +606,10 @@ public final class MainActivity extends Activity {
             if(saved!=null){java.util.Iterator<String> keys=saved.keys();while(keys.hasNext()){String key=keys.next();model.put(key,saved.get(key));}}
             form.addView(label("Model configuration"));
             JsonFields config=new JsonFields(this,form,model,caps,false);
-            JsonFields connection=null;List<Spinner> pins=new ArrayList<>();
-            String[] terminals=entry.terminals.isEmpty()?new String[0]:entry.terminals.split(" ");
+            JsonFields connection=null;
+            if(old!=null)id.setEnabled(false);
             if(entry.bus.isEmpty()){
-                JSONArray gpios=caps.getJSONArray("gpio_pins");
-                String[] options=new String[gpios.length()+1];options[0]="Select GPIO";
-                for(int i=0;i<gpios.length();i++)options[i+1]=gpios.getString(i);
-                for(String terminal:terminals){
-                    Spinner s=spinner(options);pins.add(s);String pin=old==null?"":Catalog.pinOf(original,old.getString("id"),terminal);
-                    for(int i=1;i<options.length;i++)if(options[i].equals(pin))s.setSelection(i);
-                    form.addView(label(terminal));form.addView(s);
-                }
+                form.addView(label("Connect terminals in the Digital schematic after adding the device."));
             } else {
                 JSONObject conn=old==null?Catalog.connection(entry,caps):old.getJSONObject("connection");
                 form.addView(label("Bus and routing · "+entry.bus));
@@ -562,32 +621,24 @@ public final class MainActivity extends Activity {
                 try{
                     JSONObject c=new JSONObject(original.toString());String name=id.getText().toString().trim();
                     if(name.isEmpty()||name.contains(".")||(name.equals("esp32")||name.equals("avr")))throw new IllegalArgumentException("Invalid component ID");
-                    if(old!=null)Catalog.remove(c,old.getString("id"));
-                    for(JSONObject item:Catalog.devices(c))if(name.equals(item.optString("id")))throw new IllegalArgumentException("Duplicate ID");
+                    for(JSONObject item:Catalog.devices(c))if(name.equals(item.optString("id"))&&(old==null||!name.equals(old.optString("id"))))throw new IllegalArgumentException("Duplicate ID");
                     JSONObject m=config.value();
                     if(!type.equals(m.optString("type")))throw new IllegalArgumentException("Model type must remain "+type);
-                    JSONObject item=new JSONObject().put("id",name).put("model",m);
-                    if(entry.bus.isEmpty()){
-                        Catalog.array(c,"components").put(item);
-                        for(int i=0;i<terminals.length;i++){
-                            if(pins.get(i).getSelectedItemPosition()==0)throw new IllegalArgumentException("Select GPIO for "+terminals[i]);
-                            String gpio=caps.optString("gpio_prefix","esp32.GPIO")+pins.get(i).getSelectedItem(),terminal=name+"."+terminals[i];
-                            if(type.equals("dht11")||type.equals("dht22")||type.equals("ds18b20")){
-                                Catalog.array(c,"nets").put(new JSONObject().put("id",name+"-wire").put("endpoints",new JSONArray().put(gpio).put(terminal)).put("pull","up").put("open_drain",new JSONArray().put(gpio)));
-                            }else Catalog.array(c,"connections").put(new JSONArray().put(gpio).put(terminal));
-                        }
-                    }else{
+                    JSONObject item=old==null?new JSONObject():new JSONObject(old.toString());
+                    item.put("id",name).put("model",m);
+                    String group=entry.bus.isEmpty()?"components":"peripherals";
+                    if(!entry.bus.isEmpty()){
                         JSONObject conn=connField.value();
                         if(!entry.bus.equals(conn.optString("type")))throw new IllegalArgumentException("Expected "+entry.bus+" connection");
-                        item.put("connection",conn);Catalog.array(c,"peripherals").put(item);
+                        item.put("connection",conn);
                     }
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-                    worker.inspect(c.toString(),true,(value,error)->{
-                        if(!dialog.isShowing())return;
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-                        if(error!=null){new AlertDialog.Builder(this).setTitle("Invalid circuit").setMessage(error).setPositiveButton("OK",null).show();return;}
-                        editor.setText(pretty(c));dialog.dismiss();notice("Device saved");
-                    });
+                    JSONArray items=Catalog.array(c,group);
+                    if(old==null)items.put(item);else{
+                        boolean replaced=false;
+                        for(int n=0;n<items.length();n++)if(name.equals(items.getJSONObject(n).optString("id"))){items.put(n,item);replaced=true;break;}
+                        if(!replaced)throw new IllegalArgumentException("Component not found");
+                    }
+                    editor.setText(pretty(c));dialog.dismiss();refreshSchematic();notice("Device saved");
                 }catch(Exception e){new AlertDialog.Builder(this).setTitle("Invalid input").setMessage(e.getMessage()).setPositiveButton("OK",null).show();}
             }));
             dialog.show();
