@@ -424,7 +424,6 @@ impl Transport {
             }
         }
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_adc_inputs(&self)->Result<Vec<(u8,u32)>,String>{
         let mut inputs=Vec::new();
         for endpoint in self.endpoints.values(){
@@ -442,7 +441,6 @@ impl Transport {
         }
         Ok(inputs)
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_adc_sample(&mut self,cycle:u64,pin:u8,raw:u16){
         self.set_clock(cycle);
         for(id,endpoint)in &self.endpoints{
@@ -454,7 +452,6 @@ impl Transport {
             }
         }
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_pwm(&mut self,cycle:u64,pin:u8,signal:Option<(f64,u32)>){
         self.set_clock(cycle);
         for(id,endpoint)in &self.endpoints{

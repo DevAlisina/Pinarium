@@ -1,6 +1,6 @@
 # Native library
 
-Build the library with `cargo build --release` and run its tests with `cargo test`. The native API is declared in `include/pinarium.h`.
+Fetch the pinned simavr dependency as described in the [AVR build guide](avr.md). Build the library with `cargo build --release` and run its tests with `cargo test`. The native API is declared in `include/pinarium.h`.
 
 ## Circuit configuration
 
@@ -91,7 +91,7 @@ Event batches have `dropped` and `events` fields. Consumers should tolerate addi
 cargo run --release --bin pinarium -- examples/ultrasonic.json roms/esp32s3_rev0_rom.elf 20000000 0x0:bootloader.bin 0x8000:partition-table.bin 0x10000:app.bin
 ```
 
-UART0 is written to standard output and the component snapshot to standard error. For AVR builds, supply `-` instead of a ROM path:
+UART0 is written to standard output and the component snapshot to standard error. For AVR targets, supply `-` instead of a ROM path:
 
 ```sh
 pinarium examples/arduino-uno-r3.json - 2000000 0:firmware.hex

@@ -27,6 +27,10 @@ jobs:
         with:
           key: linux-native
           cache-on-failure: true
+      - name: Fetch simavr
+        run: |
+          bash scripts/fetch-simavr.sh "$PWD/target/simavr"
+          echo "SIMAVR_SOURCE=$PWD/target/simavr" >> "$GITHUB_ENV"
       - run: cargo test
       - run: cargo build --release
       - uses: actions/setup-java@v4
@@ -135,6 +139,8 @@ jobs:
           LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang"
           test -x "$LINKER"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LINKER" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$LINKER" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" >> "$GITHUB_ENV"
           echo "version=$(sha256sum "$NDK/source.properties" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
@@ -142,6 +148,10 @@ jobs:
         with:
           key: android-aarch64-api23-16k-${{ steps.ndk.outputs.version }}
           cache-on-failure: true
+      - name: Fetch simavr
+        run: |
+          bash scripts/fetch-simavr.sh "$PWD/target/simavr"
+          echo "SIMAVR_SOURCE=$PWD/target/simavr" >> "$GITHUB_ENV"
       - name: Compile Android library
         run: cargo build --release --lib --target aarch64-linux-android
       - uses: actions/upload-artifact@v4

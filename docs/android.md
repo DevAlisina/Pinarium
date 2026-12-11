@@ -53,15 +53,19 @@ Flash offsets must match the firmware's generated flash layout. The circuit's bo
 Install JDK 17, Rust, the Android SDK platform 35 and Android NDK on a Linux x86-64 development machine. Set `ANDROID_NDK_HOME` to the NDK directory.
 
 ```sh
+bash scripts/fetch-simavr.sh "$PWD/target/simavr"
+export SIMAVR_SOURCE="$PWD/target/simavr"
 rustup target add aarch64-linux-android
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android23-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export AR_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 cargo build --release --lib --target aarch64-linux-android
 cd android
 ./gradlew :pinarium:assembleRelease :pinarium:publishReleasePublicationToDistributionRepository
 ```
 
-To enable AVR in a source build, follow the [AVR build guide](avr.md) and add `--features avr` to the Cargo command. Gradle packages the existing Cargo build and compiles the C JNI bridge. Both shared libraries are checked for 16 KiB ELF segment alignment. The [Workbench](workbench.md) is a standalone Android client of the SDK.
+Gradle packages the existing Cargo build and compiles the C JNI bridge. Both shared libraries are checked for 16 KiB ELF segment alignment. The [Workbench](workbench.md) is a standalone Android client of the SDK.
 
 ## Host-defined models
 

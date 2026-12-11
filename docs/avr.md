@@ -4,13 +4,13 @@ The AVR backend uses simavr v1.7 and executes ATmega328P firmware for Arduino UN
 
 ## Build
 
-Fetch the pinned dependency and enable the Cargo feature:
+Fetch the pinned dependency before building Pinarium:
 
 ```sh
 bash scripts/fetch-simavr.sh "$PWD/target/simavr"
 export SIMAVR_SOURCE="$PWD/target/simavr"
-cargo test --features avr
-cargo build --release --features avr
+cargo test
+cargo build --release
 ```
 
 The same source checkout is used for Android builds. Configure the NDK as described in the [Android guide](android.md), set the C compiler for the target, and build the library:
@@ -18,12 +18,12 @@ The same source checkout is used for Android builds. Configure the NDK as descri
 ```sh
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export AR_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-cargo build --release --lib --features avr --target aarch64-linux-android
+cargo build --release --lib --target aarch64-linux-android
 cd android
 ./gradlew :pinarium:assembleRelease :workbench:assembleDebug
 ```
 
-simavr is licensed under GPL-3.0-or-later. The AVR feature is opt-in. Distribution of a linked AVR build must comply with the applicable GPL terms, including corresponding source and license notices. The standard ESP32 distribution does not link simavr.
+simavr is licensed under GPL-3.0-or-later.
 
 ## Firmware
 

@@ -28,6 +28,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: firmware-integration-linux
+      - name: Fetch simavr
+        run: |
+          bash scripts/fetch-simavr.sh "$PWD/target/simavr"
+          echo "SIMAVR_SOURCE=$PWD/target/simavr" >> "$GITHUB_ENV"
       - name: Build native SDK
         run: cargo build --release --lib
       - name: Build integration firmware

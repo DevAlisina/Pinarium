@@ -1,10 +1,4 @@
 fn main() {
-    #[cfg(feature = "avr")]
-    build_avr();
-}
-
-#[cfg(feature = "avr")]
-fn build_avr() {
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=SIMAVR_SOURCE");
     println!("cargo:rerun-if-changed=native/avr.c");
@@ -21,13 +15,15 @@ fn build_avr() {
         "#ifndef __SIM_CORE_CONFIG_H__\n#define __SIM_CORE_CONFIG_H__\n#define CONFIG_SIMAVR_VERSION \"1.7\"\n#define CONFIG_MEGA328 1\n#endif\n").unwrap();
     fs::write(out.join("sim_core_decl.h"),
         "#include \"sim_core_config.h\"\nextern avr_kind_t mega328;\nextern avr_kind_t *avr_kind[];\n#ifdef AVR_KIND_DECL\navr_kind_t *avr_kind[] = { &mega328, NULL };\n#endif\n").unwrap();
-    fs::write(out.join("mega328.c"), "#define AVR_CORE 1\n#include \"sim_mega328.c\"\n").unwrap();
+    for (name, source) in [("mega328.c", "sim_mega328.c"), ("megax8.c", "sim_megax8.c")] {
+        fs::write(out.join(name), format!("#define AVR_CORE 1\n#include \"{source}\"\n")).unwrap();
+    }
 
     let mut build = cc::Build::new();
     build.include(&sim).include(&simavr).include(&cores).include(&out)
         .flag_if_supported("-std=gnu11")
         .warnings(false)
-        .file("native/avr.c").file(out.join("mega328.c"));
+        .file("native/avr.c").file(out.join("mega328.c")).file(out.join("megax8.c"));
     for file in [
         "avr_acomp", "avr_adc", "avr_bitbang", "avr_eeprom", "avr_extint",
         "avr_flash", "avr_ioport", "avr_spi", "avr_timer", "avr_twi",
@@ -39,4 +35,7 @@ fn build_avr() {
     }
     build.compile("pinarium_avr");
     println!("cargo:rustc-link-lib=m");
+    if matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("linux" | "android")) {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--no-undefined");
+    }
 }

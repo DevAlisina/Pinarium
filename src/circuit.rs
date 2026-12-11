@@ -217,7 +217,6 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_levels(&mut self, cycle:u64, enabled:u32, levels:u32) {
         let value=|pin:u8| (enabled&(1u32<<pin)!=0).then_some(levels&(1u32<<pin)!=0);
         let pins=self.gpio.keys().map(|&p|(p,value(p))).collect();
@@ -225,15 +224,12 @@ impl VirtualBoard {
         let controls:Vec<_>=self.transport.control_pins().map(|p|(p,value(p))).collect();
         for (pin,level) in controls { self.transport.gpio_control(pin,level); }
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_inputs(&mut self)->(u32,u32) {
         self.ready.clear();self.released.clear();
         self.driven.iter().fold((0,0),|(mask,levels),(&pin,&value)|
             (mask|(1u32<<pin),levels|if value {1u32<<pin} else {0}))
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_tick(&mut self,cycle:u64) { self.advance(cycle); }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_pwm(&mut self,cycle:u64,pin:u8,signal:Option<(f64,u32)>) {
         self.transport.avr_pwm(cycle,pin,signal);
         if self.pwm.get(&pin).copied().flatten()==signal {return}
@@ -243,9 +239,7 @@ impl VirtualBoard {
             self.events.borrow_mut().push(cycle,"pwm",format!("GPIO{pin}"),json!({"signal":signal}));
         }
     }
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_adc_inputs(&self)->Result<Vec<(u8,u32)>,String>{self.transport.avr_adc_inputs()}
-    #[cfg(feature = "avr")]
     pub(crate) fn avr_adc_sample(&mut self,cycle:u64,pin:u8,raw:u16){self.transport.avr_adc_sample(cycle,pin,raw);}
     pub(crate) fn snapshot(&self)->Value{
         let states:BTreeMap<_,_>=self.devices.iter().map(|(id,d)|(id,d.model.state())).collect();

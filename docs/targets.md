@@ -11,7 +11,7 @@ Select a target using the circuit's `board` field. The Rust `Chip` type exposes 
 | arduino-uno-r3 | ATmega328P (AVR) | 16 MHz | — | 0x0 |
 | arduino-nano | ATmega328P (AVR) | 16 MHz | — | 0x0 |
 
-The reference clock expresses virtual bus time; guest CPU clock configuration may differ. ROMs are supplied by the host using the corresponding Espressif esp-rom-elfs file. Flash images must be built for the selected target and written at the offsets in the firmware build's flash manifest. ESP32 profiles allocate 8 MiB flash. AVR profiles allocate 32 KiB of program flash and are available with the `avr` feature.
+The reference clock expresses virtual bus time; guest CPU clock configuration may differ. ROMs are supplied by the host using the corresponding Espressif esp-rom-elfs file. Flash images must be built for the selected target and written at the offsets in the firmware build's flash manifest. ESP32 profiles allocate 8 MiB flash. AVR profiles allocate 32 KiB of program flash.
 
 ## Interfaces
 

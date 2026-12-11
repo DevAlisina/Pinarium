@@ -24,10 +24,7 @@ pub enum Chip {
 }
 
 impl Chip {
-    #[cfg(feature = "avr")]
     pub const ALL: [Self; 6] = [Self::Esp32, Self::Esp32S3, Self::Esp32C3, Self::Esp32C6, Self::UnoR3, Self::Nano];
-    #[cfg(not(feature = "avr"))]
-    pub const ALL: [Self; 4] = [Self::Esp32, Self::Esp32S3, Self::Esp32C3, Self::Esp32C6];
 
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
@@ -35,9 +32,7 @@ impl Chip {
             "esp32-s3" => Ok(Self::Esp32S3),
             "esp32-c3" => Ok(Self::Esp32C3),
             "esp32-c6" => Ok(Self::Esp32C6),
-            #[cfg(feature = "avr")]
             "arduino-uno-r3" => Ok(Self::UnoR3),
-            #[cfg(feature = "avr")]
             "arduino-nano" => Ok(Self::Nano),
             _ => Err(format!("unsupported board {name}")),
         }
@@ -160,12 +155,7 @@ impl Chip {
             Self::Esp32S3 => attach!(esp32s3::machine(MAC)),
             Self::Esp32C3 => attach!(esp32c3::machine(MAC, FLASH)),
             Self::Esp32C6 => attach!(esp32c6::machine(MAC, FLASH)),
-            Self::UnoR3 | Self::Nano => {
-                #[cfg(feature = "avr")]
-                { crate::avr::AvrBackend::new(board).map(|b| Box::new(b) as Box<dyn Backend>) }
-                #[cfg(not(feature = "avr"))]
-                { Err("AVR backend is not enabled in this build".into()) }
-            },
+            Self::UnoR3 | Self::Nano => crate::avr::AvrBackend::new(board).map(|b| Box::new(b) as Box<dyn Backend>),
         }
     }
 }

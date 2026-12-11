@@ -20,8 +20,8 @@ jobs:
         run: |
           bash scripts/fetch-simavr.sh "$PWD/target/simavr"
           echo "SIMAVR_SOURCE=$PWD/target/simavr" >> "$GITHUB_ENV"
-      - run: cargo test --features avr
-      - run: cargo build --release --features avr
+      - run: cargo test
+      - run: cargo build --release
       - run: python3 validation/avr/run.py
   android:
     runs-on: ubuntu-latest
@@ -43,7 +43,7 @@ jobs:
           echo "CC_aarch64_linux_android=$TOOLCHAIN/aarch64-linux-android23-clang" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$TOOLCHAIN/llvm-ar" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384" >> "$GITHUB_ENV"
-      - run: cargo build --release --lib --features avr --target aarch64-linux-android
+      - run: cargo build --release --lib --target aarch64-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
